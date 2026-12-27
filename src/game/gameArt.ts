@@ -179,8 +179,9 @@ export function personSheet(look: string): PersonSheet | null {
 
 /**
  * Draws one FireRed overworld frame (16x32 px) at `scale` with its feet on the
- * bottom edge of the tile at (x, y). Frame 0 is the standing pose; frames 1 and
- * 2 are the two walk steps. Sheets with only 3 frames hold down, up and left.
+ * line y (pass the bottom edge of the tile it stands on) and its left edge at
+ * x. Frame 0 is the standing pose; frames 1 and 2 are the two walk steps.
+ * Sheets with only 3 frames hold down, up and left.
  */
 export function drawPersonSheet(
   ctx: CanvasRenderingContext2D,

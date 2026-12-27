@@ -8,7 +8,8 @@ import {
   healParty,
   speciesOf,
 } from '../game/logic';
-import { drawWorldPerson } from '../game/pixels';
+import { drawWorldPerson, drawWorldPikachu } from '../game/pixels';
+import { faceAsh, placeFollower, pushFollow, stepFollower, type FollowStep, type FollowerState } from '../game/follower';
 import {
   RENDER_SCALE,
   TILE,
@@ -165,6 +166,8 @@ export function Adventure(props: Props) {
   const runRef = useRef<GameRun | null>(null);
   const mapRef = useRef<WorldMap | null>(null);
   const playerRef = useRef<PlayerState | null>(null);
+  const pikaRef = useRef<FollowerState | null>(null);
+  const pikaTrailRef = useRef<FollowStep[]>([]);
 
   if (!runRef.current) {
     const run = deepClone(props.initialRun);
@@ -193,6 +196,8 @@ export function Adventure(props: Props) {
     runRef.current = run;
     mapRef.current = map;
     playerRef.current = makePlayer(map, run.x, run.y, run.dir ?? 'down');
+    pikaRef.current = placeFollower(map, run.x, run.y, run.dir ?? 'down');
+    pikaTrailRef.current = [];
     map = mapRef.current as WorldMap;
   }
 
@@ -274,6 +279,12 @@ export function Adventure(props: Props) {
     pressedRef.current.delete('shift');
     pressedRef.current.delete('b');
     pressedRef.current.delete('touchrun');
+  }
+
+  /** Puts Pikachu behind Ash again after a map change, warp or blackout. */
+  function resetPikachu(map: WorldMap, x: number, y: number, dir: Dir) {
+    pikaRef.current = placeFollower(map, x, y, dir);
+    pikaTrailRef.current = [];
   }
 
   function showToast(title: string, sub: string, kind: 'place' | 'event' = 'event') {
@@ -829,6 +840,7 @@ export function Adventure(props: Props) {
     mapRef.current = nextMap;
     resetNpcRuntime();
     playerRef.current = makePlayer(nextMap, tx, ty, dir);
+    resetPikachu(nextMap, tx, ty, dir);
     const cam = cameraTarget(nextMap, tx, ty);
     camRef.current = cam;
     camReadyRef.current = true;
@@ -893,6 +905,7 @@ export function Adventure(props: Props) {
     mapRef.current = dest;
     resetNpcRuntime();
     playerRef.current = makePlayer(dest, rx, ry, 'down');
+    resetPikachu(dest, rx, ry, 'down');
     const cam = cameraTarget(dest, rx, ry);
     camRef.current = cam;
     camReadyRef.current = true;
@@ -1165,6 +1178,8 @@ export function Adventure(props: Props) {
       // FireRed controls: a quick tap of a direction turns in place. Hold it down to walk.
       p.dir = dir;
       turnRef.current = { dir, since: performance.now() };
+      // When Ash turns to face Pikachu, Pikachu turns to look at Ash.
+      if (pikaRef.current) faceAsh(pikaRef.current, p.x, p.y, dir);
       return;
     }
     const turn = turnRef.current;
@@ -1192,6 +1207,7 @@ export function Adventure(props: Props) {
         p.running = running;
         p.elapsed = 0;
         p.duration = running ? 230 : 300;
+        pushFollow(pikaTrailRef.current, pikaRef.current, p.fromX, p.fromY, p.duration, running);
         return;
       }
     }
@@ -1211,6 +1227,7 @@ export function Adventure(props: Props) {
     p.running = running;
     p.elapsed = 0;
     p.duration = running ? 92 : 150;
+    pushFollow(pikaTrailRef.current, pikaRef.current, p.fromX, p.fromY, p.duration, running);
   }
 
   function renderWorld(ctx: CanvasRenderingContext2D, time: number) {
@@ -1243,6 +1260,17 @@ export function Adventure(props: Props) {
       entities.push({
         sortY: a.py * TILE + 14,
         draw: () => drawWorldPerson(ctx, a.px * TILE - camX, a.py * TILE - camY, a.dir, npcFrame, a.npc.look),
+      });
+    }
+    // Pikachu follows one tile behind Ash; he hops ledges and walks through tall grass too.
+    const pika = pikaRef.current;
+    if (pika) {
+      const kMoving = pika.moving;
+      const kFrame = kMoving ? pika.frame : 0;
+      const kLift = pika.jumping ? Math.round(Math.sin(Math.min(1, pika.elapsed / pika.duration) * Math.PI) * 6) : 0;
+      entities.push({
+        sortY: pika.py * TILE + 14,
+        draw: () => drawWorldPikachu(ctx, pika.px * TILE - camX, pika.py * TILE - camY, pika.dir, kFrame, { lift: kLift }),
       });
     }
     const moving = p.moving;
@@ -1419,6 +1447,7 @@ export function Adventure(props: Props) {
 
       update(dt);
       updateNpcMoves(dt);
+      if (pikaRef.current && mapRef.current) stepFollower(pikaRef.current, pikaTrailRef.current, mapRef.current, dt);
 
       const p = playerRef.current;
       const map = mapRef.current;

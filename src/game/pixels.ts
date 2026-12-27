@@ -386,7 +386,8 @@ export function drawWorldPerson(
 ): void {
   const sheet = personSheet(look);
   if (sheet) {
-    drawPersonSheet(ctx, sheet, tileX, tileY, dir, frame, Boolean(opts.moving));
+    // FireRed sheets put the feet on the line y, so pass the bottom edge of the tile.
+    drawPersonSheet(ctx, sheet, tileX, tileY + 16, dir, frame, Boolean(opts.moving));
     return;
   }
   const st = PERSON_STYLES[look] ?? PERSON_STYLES.player;
@@ -698,5 +699,201 @@ export function drawWorldPerson(
     }
   }
 
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ */
+/* PIKACHU FOLLOWER (overworld walking sprite)                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Pikachu walks behind Ash, Ash Gray style. FireRed has no overworld walking
+ * frames for Pikachu, so the sprite is drawn here in the FireRed overworld
+ * style: 16 px wide, 20 px tall (rows 0..19), feet on the bottom of the tile,
+ * four directions, and three frames: standing pose plus two walk steps.
+ * Each frame is pixel art: rows of 16 characters, '.' = clear.
+ */
+const PIKA_COL: Record<string, string> = {
+  k: '#2a1c14', // outline
+  y: '#f8d030', // yellow body
+  Y: '#fce88a', // light yellow
+  o: '#d9a21b', // yellow shade
+  b: '#9a6428', // brown tail base and back stripes
+  B: '#3a2814', // ear tips
+  r: '#e8482c', // red cheeks
+  w: '#ffffff', // eye shine
+};
+
+// Front view (down). Rows 0..16 are shared; rows 17..19 are the feet.
+const PIKA_DOWN_TOP = [
+  '..kk........kk..',
+  '.kBBk......kBBk.',
+  '.kByk......kyBk.',
+  '..kyyk....kyyk..',
+  '..kyyykkkkyyyk..',
+  '.kyyyyyyyyyyyyk.',
+  '.kyywkyyyywkyyk.',
+  '.kyykkyyyykkyyk.',
+  '.krryyyyyyyyrrk.',
+  '.krryyykkyyyrrk.',
+  '..kyyyyyyyyyyk..',
+  '..kyyyyyyyyyyk..',
+  '...kyyyyyyyyk...',
+  '...kyyyyyyyyk...',
+  '...koyyyyyyok...',
+  '...kyyyyyyyyk...',
+  '...kkyyyyyykk...',
+];
+
+// Back view (up): no face, two brown stripes across the back.
+const PIKA_UP_TOP = [
+  '..kk........kk..',
+  '.kBBk......kBBk.',
+  '.kByk......kyBk.',
+  '..kyyk....kyyk..',
+  '..kyyykkkkyyyk..',
+  '.kyyyyyyyyyyyyk.',
+  '.kyyyyyyyyyyyyk.',
+  '.kyyyyyyyyyyyyk.',
+  '.koyyyyyyyyyyok.',
+  '.koyyyyyyyyyyok.',
+  '..kyyyyyyyyyyk..',
+  '...kyyyyyyyyk...',
+  '...kybbbbbbyk...',
+  '...kyyyyyyyyk...',
+  '...kybbbbbbyk...',
+  '...kyyyyyyyyk...',
+  '...kkyyyyyykk...',
+];
+
+// Side view (left; the right view is this one mirrored). Rows 0..16 are shared.
+const PIKA_LEFT_TOP = [
+  '.......kk.......',
+  '......kBBk.kk...',
+  '......kBBkkBBk..',
+  '.....kbyykkbyk..',
+  '....kyyyyyyyk...',
+  '...kyyyyyyyyk...',
+  '..kywkyyyyyyk...',
+  '..kykkyyyyyyk...',
+  '.krryyyyyyyyk...',
+  '.krryyyyyyyyk...',
+  '..kyyyyyyyyyk...',
+  '...kyyyyyyyk....',
+  '...kyyyyyyyk....',
+  '...kyyyyyyyk....',
+  '...koyyyyyok....',
+  '...kyyyyyyyk....',
+  '...kkyyyyykk....',
+];
+
+// Feet for the standing pose (0) and the two walk steps (1, 2).
+const PIKA_FEET_FRONT: string[][] = [
+  ['...kyyk..kyyk...', '..kyyyk..kyyyk..', '..kkkkk..kkkkk..'],
+  ['...kyyk..kyyyk..', '...kkkk..kyyyk..', '.........kkkkk..'],
+  ['..kyyyk..kyyk...', '..kyyyk..kkkk...', '..kkkkk.........'],
+];
+const PIKA_FEET_SIDE: string[][] = [
+  ['...kyyk.kyyk....', '..kyyyk.kyyyk...', '..kkkkk.kkkkk...'],
+  ['..kyyyk..kyyk...', '..kyyyk..kkkk...', '..kkkkk.........'],
+  ['...kyyk..kyyyk..', '...kkkk..kyyyk..', '.........kkkkk..'],
+];
+
+// Zigzag tail (lightning-bolt shape) drawn over the back and side views.
+const PIKA_TAIL = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '............kkk.',
+  '...........kyyyk',
+  '...........kyyyk',
+  '..........kyyyk.',
+  '..........kyyyk.',
+  '.........kyyyk..',
+  '.........kyyk...',
+  '..........kkk...',
+  '..........kbk...',
+  '.........kbbbk..',
+  '.........kbbbk..',
+  '................',
+  '................',
+  '................',
+];
+
+const pikaFrameSet = (top: string[], feet: string[][], tail: boolean): string[][] =>
+  feet.map((legs) => {
+    const rows = [...top, ...legs];
+    if (!tail) return rows;
+    return rows.map((row, r) => {
+      const t = PIKA_TAIL[r] ?? '';
+      let out = '';
+      for (let c = 0; c < 16; c += 1) {
+        const tc = t[c] ?? '.';
+        out += tc !== '.' ? tc : row[c] ?? '.';
+      }
+      return out;
+    });
+  });
+
+const PIKA_FRAMES: Record<'down' | 'up' | 'left', string[][]> = {
+  down: pikaFrameSet(PIKA_DOWN_TOP, PIKA_FEET_FRONT, false),
+  up: pikaFrameSet(PIKA_UP_TOP, PIKA_FEET_FRONT, true),
+  left: pikaFrameSet(PIKA_LEFT_TOP, PIKA_FEET_SIDE, true),
+};
+
+/**
+ * Draws the following Pikachu at native GBA scale with its feet on the bottom
+ * edge of the 16x16 tile at (tileX, tileY). `frame` is 0 (standing), 1 or 2
+ * (the two walk steps). `lift` raises the sprite while it hops a ledge; the
+ * shadow stays on the ground.
+ */
+export function drawWorldPikachu(
+  ctx: CanvasRenderingContext2D,
+  tileX: number,
+  tileY: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+  frame: number,
+  opts: { lift?: number } = {},
+): void {
+  const x0 = Math.round(tileX);
+  const y0 = Math.round(tileY);
+  const lift = Math.round(opts.lift ?? 0);
+  const art = (dir === 'right' ? PIKA_FRAMES.left : PIKA_FRAMES[dir])[Math.max(0, Math.min(2, frame))] ?? PIKA_FRAMES.down[0];
+
+  // Soft shadow on the tile floor.
+  ctx.fillStyle = 'rgba(20, 20, 44, 0.24)';
+  ctx.fillRect(x0 + 3, y0 + 15, 10, 1);
+  ctx.fillRect(x0 + 5, y0 + 16, 6, 1);
+
+  ctx.save();
+  if (dir === 'right') {
+    ctx.translate(x0 + 16, 0);
+    ctx.scale(-1, 1);
+  } else {
+    ctx.translate(x0, 0);
+  }
+  const oy = y0 - 4 - lift;
+  for (let r = 0; r < art.length; r += 1) {
+    const row = art[r];
+    let c = 0;
+    while (c < row.length) {
+      const ch = row[c];
+      if (ch === '.') {
+        c += 1;
+        continue;
+      }
+      const col = PIKA_COL[ch];
+      let run = 1;
+      while (c + run < row.length && row[c + run] === ch) run += 1;
+      if (col) {
+        ctx.fillStyle = col;
+        ctx.fillRect(c, oy + r, run, 1);
+      }
+      c += run;
+    }
+  }
   ctx.restore();
 }

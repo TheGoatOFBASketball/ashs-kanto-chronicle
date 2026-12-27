@@ -103,7 +103,7 @@ export function compileWorld(map: WorldMap): WorldTiles {
       const c = at(x, y);
       const i = ix(x, y);
       if (fr) {
-        ground[i] = fr.ground(c, hash(x, y, 2) & 1, (dx, dy) => at(x + dx, y + dy));
+        ground[i] = fr.ground(c, hash(x, y, 2) & 1, (dx, dy) => at(x + dx, y + dy), y);
         if (c === '~') perm[i] = MOVE.WATER;
         else if (c === '"') {
           tall[i] = 1;

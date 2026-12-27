@@ -2,18 +2,20 @@
  * FIRERED GROUND TILES
  *
  * Builds the shared tile sheet and metatiles for outdoor terrain from the FireRed
- * tilesets (General + Pallet Town): grass, paths, tall grass, flowers, water, ledges
- * and the two-cell trees. The raw FireRed data lives in fireRedTilesData.ts.
+ * tilesets (General + Pallet Town + Cerulean City): grass, paths, tall grass, flowers,
+ * water, wooden bridges, ledges and the two-cell trees. The raw FireRed data lives in
+ * fireRedTilesData.ts.
  */
 import { TileSheet, type MetatileDef } from './tileSheet';
-import { FR_META, FR_PALS_B64, FR_PRIM_B64, FR_SEC_B64, FR_WATER_ANIM } from './fireRedTilesData';
+import { FR_CER_B64, FR_CER_META, FR_META, FR_PALS_B64, FR_PRIM_B64, FR_SEC_B64, FR_WATER_ANIM } from './fireRedTilesData';
 
 export interface FireRedGround {
   /**
    * Flat ground metatile for a terrain character (0 = none).
    * nb(dx, dy) returns the terrain character of a neighbour cell, for edge autotiling.
+   * y is the cell row (bridges alternate their deck rows by it).
    */
-  ground(ch: string, variant: number, nb: (dx: number, dy: number) => string): number;
+  ground(ch: string, variant: number, nb: (dx: number, dy: number) => string, y: number): number;
   /** Solid object metatile for a terrain character (0 = none) and its overlay top part. */
   object(ch: string, variant: number): { obj: number; top: number };
   /** Overlay metatile for the top half of a tree, drawn one cell above the trunk. */
@@ -22,7 +24,7 @@ export interface FireRedGround {
 
 const PRIMARY_TILES = 0x280; // FireRed lays the secondary tileset right after the 640 primary tiles
 
-let raw: { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[] } | null | undefined;
+let raw: { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[]; cer: Uint8Array } | null | undefined;
 let ready = false;
 let tallFlatId = 0;
 
@@ -33,10 +35,10 @@ function bytes(b64: string): Uint8Array {
   return out;
 }
 
-function rawTiles(): { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[] } | null {
+function rawTiles(): { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[]; cer: Uint8Array } | null {
   if (raw !== undefined) return raw;
   try {
-    raw = { prim: bytes(FR_PRIM_B64), sec: bytes(FR_SEC_B64), pals: bytes(FR_PALS_B64), anim: FR_WATER_ANIM.map(bytes) };
+    raw = { prim: bytes(FR_PRIM_B64), sec: bytes(FR_SEC_B64), pals: bytes(FR_PALS_B64), anim: FR_WATER_ANIM.map(bytes), cer: bytes(FR_CER_B64) };
   } catch {
     raw = null;
   }
@@ -50,7 +52,7 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
   const r = rawTiles();
   if (!r) return null;
   try {
-    const { prim, sec, pals, anim } = r;
+    const { prim, sec, pals, anim, cer } = r;
     const tileCache = new Map<number, number>();
     const defCache = new Map<string, number>();
 
@@ -58,17 +60,18 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
      * Pixel signature -> tile index in `sheet` for one hardware tile of a FireRed metatile entry.
      * fi = -1 uses the base tileset; fi >= 0 swaps tiles 416..463 (0x1a0..0x1cf) for FireRed
      * General water animation frame fi (the frames are 48 tiles long, we keep tiles 0..3).
+     * cerSrc reads tiles 640+ from the Cerulean City secondary tileset (Nugget Bridge) instead of Pallet Town.
      */
-    const tileOf = (e: number, fi = -1): number => {
+    const tileOf = (e: number, fi = -1, cerSrc = false): number => {
       const tile = e & 0x3ff;
       const hf = (e & 0x400) !== 0;
       const vf = (e & 0x800) !== 0;
       const bank = (e >> 12) & 15;
-      const key = (bank << 16) | (e & 0xfff) | ((fi + 1) << 20);
+      const key = (bank << 16) | (e & 0xfff) | ((fi + 1) << 20) | (cerSrc ? 1 << 28 : 0);
       const hit = tileCache.get(key);
       if (hit !== undefined) return hit;
       const useAnim = fi >= 0 && fi < anim.length && tile >= 0x1a0 && tile < 0x1e0;
-      const src = useAnim ? anim[fi] : tile < PRIMARY_TILES ? prim : sec;
+      const src = useAnim ? anim[fi] : tile < PRIMARY_TILES ? prim : cerSrc ? cer : sec;
       const t = useAnim ? tile - 0x1a0 : tile < PRIMARY_TILES ? tile : tile - PRIMARY_TILES;
       const px = new Uint8ClampedArray(8 * 8 * 4);
       for (let py = 0; py < 8; py += 1) {
@@ -94,6 +97,47 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       return idx;
     };
 
+    /** Copies the pixels of one RGBA picture rectangle into another (sw/dw = source and destination row width in pixels). */
+    const blit = (dst: Uint8ClampedArray, dw: number, src: Uint8ClampedArray, sw: number, sx: number, sy: number, dx: number, dy: number, w: number, h: number): void => {
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const si = ((sy + y) * sw + sx + x) * 4;
+          if (!src[si + 3]) continue;
+          const di = ((dy + y) * dw + dx + x) * 4;
+          dst[di] = src[si];
+          dst[di + 1] = src[si + 1];
+          dst[di + 2] = src[si + 2];
+          dst[di + 3] = 255;
+        }
+      }
+    };
+
+    /** 16x16 pixels of a metatile: bottom layer, then the top layer over it. */
+    const pixelsOf = (entries: number[], fi: number, cerSrc: boolean): Uint8ClampedArray => {
+      const img = new Uint8ClampedArray(16 * 16 * 4);
+      for (let layer = 0; layer < 2; layer += 1) {
+        for (let q = 0; q < 4; q += 1) {
+          const e = entries[layer * 4 + q];
+          if (!e || (e & 0x3ff) === 0 || (e & 0x3ff) === 0x3ff) continue;
+          const ti = tileOf(e, fi, cerSrc);
+          const data = sheet.readTile((ti % sheet.cols) * 8, Math.floor(ti / sheet.cols) * 8);
+          blit(img, 16, data, 8, 0, 0, (q & 1) * 8, (q >> 1) * 8, 8, 8);
+        }
+      }
+      return img;
+    };
+
+    /** Cuts a 16x16 picture into its four 8x8 hardware tiles on the shared sheet. */
+    const tilesOf = (img: Uint8ClampedArray): [number, number, number, number] => {
+      const out: [number, number, number, number] = [0, 0, 0, 0];
+      for (let q = 0; q < 4; q += 1) {
+        const px = new Uint8ClampedArray(8 * 8 * 4);
+        blit(px, 8, img, 16, (q & 1) * 8, (q >> 1) * 8, 0, 0, 8, 8);
+        out[q] = sheet.addPixels(px);
+      }
+      return out;
+    };
+
     /** Metatile made of one layer (part 0 = bottom, 1 = top) or both flattened. */
     const def = (id: number, part: 0 | 1 | 2, solid = false, fi = -1): number => {
       const entries = FR_META[id];
@@ -109,48 +153,7 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       // layers become pixels of the same 16x16 picture.
       let tiles: [number, number, number, number];
       if (part === 2) {
-        const img = new Uint8ClampedArray(16 * 16 * 4);
-        for (let layer = 0; layer < 2; layer += 1) {
-          for (let q = 0; q < 4; q += 1) {
-            const e = entries[layer * 4 + q];
-            if (!e || (e & 0x3ff) === 0 || (e & 0x3ff) === 0x3ff) continue;
-            const ti = tileOf(e, fi);
-            const sx0 = (ti % sheet.cols) * 8;
-            const sy0 = Math.floor(ti / sheet.cols) * 8;
-            const data = sheet.readTile(sx0, sy0);
-            const ox = (q & 1) * 8;
-            const oy = (q >> 1) * 8;
-            for (let y = 0; y < 8; y += 1) {
-              for (let x = 0; x < 8; x += 1) {
-                const si = (y * 8 + x) * 4;
-                if (!data[si + 3]) continue;
-                const di = ((oy + y) * 16 + ox + x) * 4;
-                img[di] = data[si];
-                img[di + 1] = data[si + 1];
-                img[di + 2] = data[si + 2];
-                img[di + 3] = 255;
-              }
-            }
-          }
-        }
-        tiles = [0, 0, 0, 0];
-        for (let q = 0; q < 4; q += 1) {
-          const px = new Uint8ClampedArray(8 * 8 * 4);
-          const ox = (q & 1) * 8;
-          const oy = (q >> 1) * 8;
-          for (let y = 0; y < 8; y += 1) {
-            for (let x = 0; x < 8; x += 1) {
-              const si = ((oy + y) * 16 + ox + x) * 4;
-              if (!img[si + 3]) continue;
-              const di = (y * 8 + x) * 4;
-              px[di] = img[si];
-              px[di + 1] = img[si + 1];
-              px[di + 2] = img[si + 2];
-              px[di + 3] = 255;
-            }
-          }
-          tiles[q] = sheet.addPixels(px);
-        }
+        tiles = tilesOf(pixelsOf(entries, fi, false));
       } else {
         tiles = [0, 0, 0, 0];
         for (let q = 0; q < 4; q += 1) {
@@ -197,7 +200,7 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
     // Sand path, stone road, sand beach, bridge and fountain plaza cells belong to one
     // connected path. Water counts as path too, so sand meets water without a grass fringe.
     const isPath = (c: string): boolean => c === ',' || c === ':' || c === 's' || c === 'b' || c === 'o' || c === '~';
-    // A bridge is a sand causeway over water: water keeps flowing under it (no bank there).
+    // A bridge counts as water here, so the river flows beside and under it with no earth bank against the deck.
     const isWater = (c: string): boolean => c === '~' || c === 'b';
 
     /** Final sand path metatile for a cell from its 8 neighbours (General 211..229, 258..261). */
@@ -263,17 +266,85 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       return frames[0];
     };
 
+    /* ---- Wooden bridges, taken from the real FireRed maps ---- */
+    // North-south bridge: the FireRed Nugget Bridge (Route 24) planks, rails and entry beam from
+    // the Cerulean City secondary tileset. A FireRed bridge is five cells wide with grass on its
+    // outer halves; bridgeCell stitches the wooden middle into 16 px cells, so a one-cell-wide
+    // bridge still shows the real FireRed rail posts, planks and white entry posts.
+    const cerPx = new Map<number, Uint8ClampedArray>();
+    const cerPiece = (sid: number): Uint8ClampedArray => {
+      let px = cerPx.get(sid);
+      if (!px) {
+        px = pixelsOf(FR_CER_META[sid] ?? [], -1, true);
+        cerPx.set(sid, px);
+      }
+      return px;
+    };
+    const bridgeCells = new Map<string, number>();
+    const bridgeCell = (key: string, parts: Array<[number, number, number]>): number => {
+      const hit = bridgeCells.get(key);
+      if (hit !== undefined) return hit;
+      const img = new Uint8ClampedArray(16 * 16 * 4);
+      let dx = 0;
+      for (const [sid, sx, w] of parts) {
+        blit(img, 16, cerPiece(sid), 16, sx, 0, dx, 0, w, 16);
+        dx += w;
+      }
+      const idOut = metas.length;
+      metas.push({ tiles: tilesOf(img), solid: false, kind: 'bridge' });
+      bridgeCells.set(key, idOut);
+      return idOut;
+    };
+
+    /**
+     * Ground metatile for a bridge cell (terrain 'b'). Everything is built on first use, so maps
+     * without bridges add no bridge tiles. Maps today only have straight spans.
+     * - North-south spans (Nugget Bridge): white entry posts + grey beam at the north end, then
+     *   rail + planks + rail rows that alternate so the rail posts repeat. Column crops from the
+     *   Cerulean pieces: entry = S69 post + S70 beam + S71 post; even = S110 + S101 + S111;
+     *   odd = S77 + S101 + S79.
+     * - East-west spans (Bond Bridge): General 445/446/447 top row (dark upper edge and dark
+     *   end edges) then 453/454/455 woven plank rows, with end pieces where the bridge stops.
+     */
+    const bridgeFor = (nb: (dx: number, dy: number) => string, y: number): number => {
+      const across = nb(-1, 0) === 'b' || nb(1, 0) === 'b';
+      const along = nb(0, -1) === 'b' || nb(0, 1) === 'b';
+      if (along && !across) {
+        if (nb(0, -1) !== 'b') return bridgeCell('ns-top', [[69, 9, 6], [70, 6, 4], [71, 1, 6]]);
+        return y & 1
+          ? bridgeCell('ns-even', [[110, 8, 4], [101, 4, 8], [111, 4, 4]])
+          : bridgeCell('ns-odd', [[77, 8, 4], [101, 4, 8], [79, 4, 4]]);
+      }
+      const left = nb(-1, 0) !== 'b';
+      const right = nb(1, 0) !== 'b';
+      if (nb(0, -1) !== 'b') return def(left ? 445 : right ? 447 : 446, 2);
+      return def(left ? 453 : right ? 455 : 454, 2);
+    };
+
+    /**
+     * Water right below an east-west bridge draws the bridge's lower beam and shadow instead of
+     * open water: General 461 at the left end, 462 along the rest (0 for any other water). The
+     * water inside them is the General water animation, so they play the same 8 frames.
+     */
+    const bridgeShadow = (nb: (dx: number, dy: number) => string): number => {
+      if (nb(0, -1) !== 'b' || (nb(-1, -1) !== 'b' && nb(1, -1) !== 'b')) return 0;
+      return waterDef(nb(-1, -1) === 'b' ? 462 : 461);
+    };
+
     const table: FireRedGround = {
-      ground(ch, variant, nb) {
+      ground(ch, variant, nb, y) {
         switch (ch) {
           case ',':
           case ':':
           case 's':
-          case 'b':
           case 'o':
             return sandFor(nb);
-          case '~':
-            return waterDef(waterFor(nb));
+          case 'b':
+            return bridgeFor(nb, y);
+          case '~': {
+            const shadow = bridgeShadow(nb);
+            return shadow || waterDef(waterFor(nb));
+          }
           case '"':
             return def(13, 2); // FireRed tall grass
           case 'f':
