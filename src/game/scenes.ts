@@ -1,6 +1,7 @@
 import { drawCreature, drawPerson } from './pixels';
 import { artImg, drawMon, drawPersonSheet, monImg, personSheet } from './gameArt';
 import { fill, hash, mixColor, VIEW_H, VIEW_W } from './tiles';
+import { titleSubtitle } from './titleArt';
 
 function platform(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, fillA: string, edge: string, inner?: string): void {
   ctx.fillStyle = 'rgba(20, 28, 30, 0.18)';
@@ -258,116 +259,104 @@ export function drawBattleBackground(ctx: CanvasRenderingContext2D, bg: 'field' 
 /* TITLE SCENE                                                         */
 /* ------------------------------------------------------------------ */
 
-/**
- * Ash Gray title screen (FireRed layout): the ROM's logo, Ash and Pikachu box art, the
- * copyright layer with a blinking PRESS START, and the rising flame sprites on top.
- */
-function drawAshGrayTitle(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  time: number,
-  bg: HTMLImageElement,
-  flames: HTMLImageElement,
-  logo: HTMLImageElement | null,
-  press: HTMLImageElement | null,
-): void {
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(bg, 0, 0, w, h);
-  if (logo && press) {
-    // FireRed's title logo uses a lighten effect (BLDY 13) while the screen runs.
-    ctx.drawImage(logo, 0, 0, w, 192);
-    ctx.drawImage(press, 0, 0, w, h);
-  }
-  // Flame sprites: 22 slots, each looping from the bottom edge upward. Frames 0..7 of the
-  // 16x160 strip are the warm yellow-to-orange fire (frames 8..9 are teal embers).
-  for (let i = 0; i < 22; i += 1) {
-    const period = 1.45 + ((i * 7) % 5) * 0.2;
-    const u = (time / period + i * 0.381) % 1;
-    if (u > 0.94) continue;
-    const x = (((i * 53) % 240) + Math.round(Math.sin(time * 2.3 + i * 1.7) * 3)) * 2;
-    const y = Math.round((134 - u * 44 + ((i % 3) - 1) * 3) * 2);
-    const frame = Math.min(7, Math.floor(u * 9.4));
-    ctx.drawImage(flames, 0, frame * 16, 16, 16, x, y, 32, 32);
-  }
+/** Gold embers that twinkle in the teal sky: x, y, seed. */
+const TITLE_SPARKS: Array<[number, number, number]> = [
+  [27, 85, 1], [61, 86, 2], [114, 91, 3], [232, 91, 4], [196, 37, 5], [221, 43, 6],
+];
+
+/** Faint lighter-teal dashes in the sky: x, y, height. */
+const TITLE_STREAKS: Array<[number, number, number]> = [
+  [11, 62, 8], [17, 62, 8], [27, 46, 8], [33, 46, 8], [61, 40, 6], [132, 72, 8], [223, 52, 8], [236, 52, 8],
+];
+
+interface TitleArt {
+  flames: HTMLImageElement;
+  logo: HTMLImageElement;
+  mascot: HTMLImageElement;
+  press: HTMLImageElement;
+  copyright: HTMLImageElement;
 }
 
-/** FireRed title backdrop: dark sky, Charizard box art and the scrolling flame tiles. */
-function drawFireRedTitle(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, boxArt: HTMLImageElement, flames: HTMLImageElement): void {
-  const sky = ctx.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, '#05081a');
-  sky.addColorStop(0.55, '#0e1436');
-  sky.addColorStop(1, '#1a1230');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h);
-
-  // Warm glow behind the box art.
-  const glow = ctx.createRadialGradient(362, 176, 8, 362, 176, 190);
-  glow.addColorStop(0, 'rgba(255, 120, 40, 0.34)');
-  glow.addColorStop(0.5, 'rgba(255, 90, 30, 0.12)');
-  glow.addColorStop(1, 'rgba(255, 90, 30, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-
-  // Flame tiles: 15 columns of 32 px, each its own phase of the 16x160 strip. Only the
-  // bright top rows (pale yellow to orange) are shown; each column bobs to flicker.
-  const bandTop = 264;
+/**
+ * FireRed-style title screen drawn on the 240x160 GBA grid: orange top strip,
+ * teal sky with gold embers, a wall of flickering flames on the horizon, the
+ * black band with the blinking PRESS START and the dark red copyright strip.
+ * The Pokemon logo sits top left, "ASH KANTO CHRONICLES" replaces "FireRed
+ * Version" under it, and Ash with Pikachu stand on the right where FireRed
+ * shows Charizard. The ending reuses the same backdrop and fire, dimmed so
+ * its champion text stays readable.
+ */
+function drawKantoTitle(ctx: CanvasRenderingContext2D, time: number, full: boolean, art: TitleArt): void {
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, bandTop, w, h - bandTop);
-  ctx.clip();
+  ctx.scale(2, 2);
   ctx.imageSmoothingEnabled = false;
-  // Warm backlight so the flame gaps glow instead of showing plain sky.
-  const ember = ctx.createLinearGradient(0, bandTop - 8, 0, h);
-  ember.addColorStop(0, 'rgba(255, 96, 24, 0)');
-  ember.addColorStop(0.35, 'rgba(255, 96, 24, 0.42)');
-  ember.addColorStop(1, 'rgba(140, 30, 8, 0.5)');
-  ctx.fillStyle = ember;
-  ctx.fillRect(0, bandTop - 8, w, h - bandTop + 8);
-  // One shared vertical offset: the strip repeats seamlessly across the screen and the
-  // whole wall of fire swells up and down through the bright part (source rows 0..100).
-  const colW = 32;
-  const off = 28 + 28 * Math.sin(time * 1.6);
-  for (let i = 0; i * colW < w; i += 1) {
-    ctx.drawImage(flames, 0, 0, 16, 160, i * colW, bandTop - off * 2, colW, 320);
-  }
-  // Blend the top of the fire into the sky.
-  const fadeTop = ctx.createLinearGradient(0, bandTop, 0, bandTop + 14);
-  fadeTop.addColorStop(0, 'rgba(15, 18, 48, 1)');
-  fadeTop.addColorStop(1, 'rgba(15, 18, 48, 0)');
-  ctx.fillStyle = fadeTop;
-  ctx.fillRect(0, bandTop, w, 14);
-  // Darken the bottom so the hint text and pills stay readable.
-  const fadeBottom = ctx.createLinearGradient(0, 292, 0, h);
-  fadeBottom.addColorStop(0, 'rgba(6, 8, 22, 0)');
-  fadeBottom.addColorStop(0.5, 'rgba(6, 8, 22, 0.5)');
-  fadeBottom.addColorStop(1, 'rgba(6, 8, 22, 0.72)');
-  ctx.fillStyle = fadeBottom;
-  ctx.fillRect(0, 292, w, h - 292);
-  ctx.restore();
 
-  // Box art Charizard, breathing in place over the flames.
-  const float = Math.sin(time * 1.6) * 3;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(boxArt, 256, 66 + float, 111 * 2, 100 * 2);
+  // Backdrop bands.
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 240, 160);
+  ctx.fillStyle = '#f85800';
+  ctx.fillRect(0, 0, 240, 9);
+  ctx.fillStyle = '#40b0a0';
+  ctx.fillRect(0, 30, 240, 82);
+  ctx.fillStyle = '#880000';
+  ctx.fillRect(0, 150, 240, 10);
+
+  // Faint lighter-teal dashes and twinkling gold embers in the sky.
+  ctx.fillStyle = '#58c0a0';
+  for (const [sx, sy, sh] of TITLE_STREAKS) {
+    ctx.fillRect(sx, sy, 1, sh);
+    ctx.fillRect(sx + 1, sy + 2, 1, Math.max(2, sh - 4));
+  }
+  for (const [cx, cy, seed] of TITLE_SPARKS) {
+    for (let i = 0; i < 7; i += 1) {
+      const tw = Math.sin(time * 2.2 + i * 1.9 + seed * 2.1);
+      if (tw < -0.1) continue;
+      const dx = Math.round((hash(i, seed, 11) % 13) - 6 + Math.sin(time * 0.9 + i + seed) * 1.5);
+      const dy = Math.round((hash(i, seed, 17) % 11) - 5);
+      ctx.fillStyle = tw > 0.55 ? '#f8f088' : tw > 0.2 ? '#f8d040' : '#c0a030';
+      ctx.fillRect(cx + dx, cy + dy, i % 3 === 0 ? 2 : 1, i % 3 === 0 ? 2 : 1);
+    }
+  }
+
+  // Wall of fire along the horizon: 31 flame sprites every 8 px. The even
+  // columns loop through frames 0..6 of the 16x160 strip (pale yellow down to
+  // deep gold) and the odd columns stay in the shorter frames 3..6, which
+  // gives tall flickering flames with smaller gold ones between them.
+  for (let i = 0; i < 31; i += 1) {
+    const lo = i % 2 === 0 ? 0 : 3;
+    const span = 7 - lo;
+    const period = 0.62 + ((i * 5) % 4) * 0.09;
+    const u = (time / period + i * 0.271) % 1;
+    const frame = lo + Math.min(span - 1, Math.floor(u * span));
+    ctx.drawImage(art.flames, 0, frame * 16, 16, 16, i * 8 - 4, 97, 16, 16);
+  }
+
+  if (full) {
+    ctx.drawImage(art.logo, 0, 0, 240, 57, 0, 0, 240, 57);
+    const sub = titleSubtitle();
+    if (sub) ctx.drawImage(sub, 0, 0, 240, 48, 0, 57, 240, 48);
+    ctx.drawImage(art.mascot, 156, 46, 79, 104);
+    // PRESS START blinks on the black band; the copyright line stays on the red strip.
+    if (Math.floor(time / 0.53) % 2 === 0) ctx.drawImage(art.press, 44, 130, 87, 5);
+    ctx.drawImage(art.copyright, 46, 151, 148, 7);
+  } else {
+    // Ending screen: dim the backdrop and fire so the champion text stays readable.
+    ctx.fillStyle = 'rgba(10, 8, 30, 0.5)';
+    ctx.fillRect(0, 0, 240, 160);
+  }
+  ctx.restore();
 }
 
 export function drawTitleScene(ctx: CanvasRenderingContext2D, time: number, variant: 'title' | 'ending' = 'title'): void {
   const w = VIEW_W;
   const h = VIEW_H;
   const flames = artImg('title/flames');
-  const agBg = artImg('title/ag-bg');
-  if (agBg && flames) {
-    const logo = artImg('title/ag-logo');
-    const press = artImg(Math.floor(time / 0.5) % 2 === 0 ? 'title/ag-press-on' : 'title/ag-press-off');
-    // The ending reuses the backdrop and fire, without the logo or copyright layer.
-    if (variant === 'ending' || !logo || !press) drawAshGrayTitle(ctx, w, h, time, agBg, flames, null, null);
-    else drawAshGrayTitle(ctx, w, h, time, agBg, flames, logo, press);
-    return;
-  }
-  const boxArt = artImg('title/boxart');
-  if (boxArt && flames) {
-    drawFireRedTitle(ctx, w, h, time, boxArt, flames);
+  const logo = artImg('title/logo');
+  const mascot = artImg('title/mascot');
+  const press = artImg('title/press-start');
+  const copyright = artImg('title/copyright');
+  if (flames && logo && mascot && press && copyright) {
+    drawKantoTitle(ctx, time, variant === 'title', { flames, logo, mascot, press, copyright });
     return;
   }
 

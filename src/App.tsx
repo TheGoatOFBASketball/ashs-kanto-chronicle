@@ -31,13 +31,21 @@ export default function App() {
     return next;
   }, []);
 
-  // The screen effect below is the only place that starts the title theme.
   useEffect(() => {
     refreshSlots();
   }, [refreshSlots]);
 
+  // The boot film starts its FireRed cue itself (IntroFilm) at the film's current
+  // time; the original opening theme plays only on the title screen. This effect
+  // starts the title theme and arms sound unlock for the film.
   useEffect(() => {
-    if (screen === 'title') audio.playMusic('title');
+    if (screen === 'intro') {
+      // Browsers keep sound off until the first click or key press; unlock then
+      // so the film's music and sound effects can start.
+      audio.unlockOnFirstGesture();
+    } else if (screen === 'title') {
+      audio.playMusic('opening');
+    }
   }, [audio, screen]);
 
   const toggleMute = () => {
@@ -111,7 +119,7 @@ export default function App() {
     saveRun(finalRun);
     setRun(finalRun);
     setSlots(listSaveSlots());
-    // EndingScreen starts the title theme itself; playing it here as well would restart it.
+    // EndingScreen stops the music and plays its victory fanfare when it opens.
     setScreen('ending');
   };
 
@@ -182,7 +190,7 @@ export default function App() {
         Pokémon: Ash's Kanto Chronicle is a free, non-commercial fan project. Pokémon and Pokémon character names are trademarks of
         Nintendo, Creatures Inc. and GAME FREAK inc. This project is not affiliated with, sponsored by, or endorsed by them. Its code,
         maps and map tiles were made for this fan game. Music, sound effects, creature, character, item and badge sprites come from
-        Pokémon FireRed Version.
+        Pokémon FireRed Version, except the title theme, which was made for this fan game. The title screen is based on the FireRed title screen, with an Ash and Pikachu mascot made for this fan game.
       </footer>
     </div>
   );

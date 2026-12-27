@@ -12,7 +12,10 @@ interface Props {
 /**
  * FireRed boot film: Gengar and Nidorino meet in the forest and fight. It
  * plays before the title screen with no dialogue box or captions, then the
- * title screen comes up on its own. The small Skip button (or Enter, Space,
+ * title screen comes up on its own. It plays the FireRed opening movie music:
+ * the cue starts at the film's current time as soon as sound is on (browsers
+ * block sound before the first click or key press), so the music stays in step
+ * with the picture. The small Skip button (or Enter, Space,
  * Z, X or Esc) goes to the title at once; a plain click on the film does not,
  * so a click for focus or sound cannot lose the opening.
  */
@@ -36,6 +39,8 @@ export function IntroFilm({ audio, onFinish }: Props) {
     let alive = true;
     let last = performance.now();
     let acc = 0;
+    let filmTicks = 0;
+    let musicStarted = false;
     let sim: FilmSim | null = null;
 
     const cue = (c: FilmCue): void => {
@@ -73,12 +78,19 @@ export function IntroFilm({ audio, onFinish }: Props) {
         if (steps > 8) steps = 8;
         while (steps > 0 && !sim.done) {
           sim.tick();
+          filmTicks += 1;
           steps -= 1;
         }
         sim.draw(ctx);
         if (sim.done) {
           finish();
           return;
+        }
+        // Start the FireRed cue at the film's current time as soon as sound is on,
+        // so the music stays in step with the picture after the first click or key.
+        if (!musicStarted && audio.unlocked) {
+          musicStarted = true;
+          audio.playMusic('intro', filmTicks / FILM_FPS);
         }
       }
       raf = window.requestAnimationFrame(draw);

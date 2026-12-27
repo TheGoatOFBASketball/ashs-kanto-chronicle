@@ -1,7 +1,7 @@
 import { MUTE_KEY } from './types';
 import type { MapMusic } from './types';
 
-export type TrackName = 'title' | 'battleWild' | 'battleTrainer' | 'battleGym' | MapMusic;
+export type TrackName = 'intro' | 'opening' | 'battleWild' | 'battleTrainer' | 'battleGym' | MapMusic;
 
 type MusicKey = `music/${string}`;
 
@@ -41,6 +41,8 @@ interface MusicDef {
   key: MusicKey;
   /** Seconds of intro before the loop point (0 = the whole track loops). */
   loopStart: number;
+  /** False for a one-shot cue that must not repeat (default true). */
+  loop?: boolean;
 }
 
 const FILES = import.meta.glob('../assets/audio/**/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -52,10 +54,15 @@ for (const [path, url] of Object.entries(FILES)) {
 /**
  * Looping background music. Every track was rendered from the Pokémon FireRed
  * (GBA) ROM with its own sound engine, so the melodies and instruments are the
- * real game's. loopStart is the end of the intro measured from the ROM render.
+ * real game's; loopStart is the end of the intro measured from the ROM render.
+ * `intro` is the FireRed opening movie music (the Gengar vs. Nidorino fight): a
+ * one-shot cue that the boot film starts at the film's current time so the
+ * music stays in step with the picture. The one exception is `opening`, an
+ * original instrumental written for this fan game; it plays only on the title screen.
  */
 const MUSIC: Record<TrackName, MusicDef> = {
-  title: { key: 'music/title', loopStart: 3.8676 },
+  intro: { key: 'music/intro', loopStart: 0, loop: false },
+  opening: { key: 'music/opening', loopStart: 0 },
   pallet: { key: 'music/pallet', loopStart: 0 },
   route1: { key: 'music/route1', loopStart: 0.2847 },
   route24: { key: 'music/route24', loopStart: 0.5023 },
@@ -106,6 +113,8 @@ export class AudioEngine {
   private fanfareLong = false;
   private track: TrackName | null = null;
   private pendingTrack: TrackName | null = null;
+  private pendingFrom = 0;
+  private gestureHooked = false;
   private playToken = 0;
   muted = false;
   unlocked = false;
@@ -152,9 +161,24 @@ export class AudioEngine {
     if (this.ctx?.state === 'suspended') void this.ctx.resume();
     if (this.pendingTrack) {
       const t = this.pendingTrack;
+      const from = this.pendingFrom;
       this.pendingTrack = null;
-      this.playMusic(t);
+      this.pendingFrom = 0;
+      this.playMusic(t, from);
     }
+  }
+
+  /** Unlock audio on the first click or key press: browsers block sound before one. */
+  unlockOnFirstGesture(): void {
+    if (this.gestureHooked || typeof window === 'undefined') return;
+    this.gestureHooked = true;
+    const unlock = (): void => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      this.unlock();
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
   }
 
   setMuted(muted: boolean): void {
@@ -225,12 +249,17 @@ export class AudioEngine {
 
   /* ----------------------------- Music ----------------------------- */
 
-  playMusic(name: TrackName): void {
+  /** Start a track. `from` is a start offset in seconds (used by the boot film cue to stay in sync). */
+  playMusic(name: TrackName, from = 0): void {
     if (!this.ctx) {
-      // Keep a single pending request, so the title theme never starts twice before the first tap unlocks audio.
-      if (this.pendingTrack !== name) this.pendingTrack = name;
+      // Keep a single pending request, so the theme never starts twice before the first tap unlocks audio.
+      this.pendingTrack = name;
+      this.pendingFrom = from;
       return;
     }
+    // A live request replaces any pending one, so unlock() never replays an older track.
+    this.pendingTrack = null;
+    this.pendingFrom = 0;
     if (this.track === name) return;
     this.track = name;
     const def = MUSIC[name];
@@ -247,9 +276,12 @@ export class AudioEngine {
       this.restoreMusic();
     }
     // The current track keeps playing until the next one is decoded, so a track switch has no silent gap.
+    const askedAt = from > 0 ? performance.now() : 0;
     void this.musicBuffer(def.key).then((buf) => {
       if (!buf || token !== this.playToken || this.track !== name) return;
-      this.swapMusicSource(buf, def.loopStart);
+      // Add the decode time to the offset, so a late-starting cue still lines up with the picture.
+      const late = askedAt ? (performance.now() - askedAt) / 1000 : 0;
+      this.swapMusicSource(buf, def.loopStart, from + late, def.loop !== false);
     });
   }
 
@@ -261,28 +293,30 @@ export class AudioEngine {
     this.restoreMusic();
   }
 
-  private startMusicSource(buf: AudioBuffer, loopStart: number): { src: AudioBufferSourceNode; out: GainNode } | null {
+  private startMusicSource(buf: AudioBuffer, loopStart: number, from = 0, loop = true): { src: AudioBufferSourceNode; out: GainNode } | null {
     const ctx = this.ctx;
     const bus = this.musicBus;
     if (!ctx || !bus) return null;
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.loop = true;
+    src.loop = loop;
     src.loopStart = Math.min(Math.max(0, loopStart), Math.max(0, buf.duration - 0.05));
     src.loopEnd = buf.duration;
     const out = ctx.createGain();
     out.gain.value = 1;
     src.connect(out);
     out.connect(bus);
-    src.start();
+    const offset = Math.max(0, Math.min(from, buf.duration - 0.05));
+    if (offset > 0) src.start(0, offset);
+    else src.start();
     return { src, out };
   }
 
   /** Start the new track and fade the old one out underneath it. */
-  private swapMusicSource(buf: AudioBuffer, loopStart: number): void {
+  private swapMusicSource(buf: AudioBuffer, loopStart: number, from = 0, loop = true): void {
     const oldSrc = this.musicSource;
     const oldOut = this.musicOut;
-    const started = this.startMusicSource(buf, loopStart);
+    const started = this.startMusicSource(buf, loopStart, from, loop);
     if (!started) return;
     this.musicSource = started.src;
     this.musicOut = started.out;
@@ -373,7 +407,9 @@ export class AudioEngine {
 
   private startBuffer(buf: AudioBuffer, dest: AudioNode, gain: number): { src: AudioBufferSourceNode; gain: GainNode } | null {
     const ctx = this.ctx;
-    if (!ctx) return null;
+    // Before the first click or key press sound is blocked, so cues are dropped
+    // instead of all bursting out together when the audio unlocks.
+    if (!ctx || !this.unlocked) return null;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();

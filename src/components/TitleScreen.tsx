@@ -166,7 +166,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
   };
 
   return (
-    <div className="title-screen">
+    <div className={`title-screen${stage === 'title' ? ' title-art' : ''}`}>
       <canvas ref={canvasRef} width={960} height={640} className="title-canvas" aria-hidden="true" />
 
       {stage === 'title' && (

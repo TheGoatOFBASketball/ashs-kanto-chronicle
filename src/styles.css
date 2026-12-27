@@ -658,6 +658,7 @@ canvas { image-rendering: pixelated; }
   .brand em { display: none; }
   .app-main { align-items: flex-start; padding-top: 4px; }
   .title-screen { width: 100%; aspect-ratio: auto; min-height: 80dvh; border-radius: 18px; }
+  .title-screen.title-art { aspect-ratio: 3 / 2; min-height: 0; }
   .title-btn { font-size: 17px; padding: 13px 15px; }
   .title-btn.small { font-size: 14px; padding: 10px 14px; }
   .title-screen .mini-btn { font-size: 12px; padding: 6px 9px; border-width: 1px; border-radius: 8px; }
@@ -704,7 +705,7 @@ canvas { image-rendering: pixelated; }
   .ending-mon { width: 92px; }
   .ending-stats div { min-width: 88px; padding: 6px 8px; }
   .help-layer { padding: 8px; }
-  .title-screen { min-height: 82dvh; }
+  .title-screen:not(.title-art) { min-height: 82dvh; }
 }
 @media (max-width: 360px) {
   .touch-controls { padding: 2px 6px 0; }

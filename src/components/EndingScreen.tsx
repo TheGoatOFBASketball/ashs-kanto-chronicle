@@ -31,7 +31,9 @@ export function EndingScreen({ run, audio, onKeepExploring, onTitle }: Props) {
     if (playedRef.current) return;
     playedRef.current = true;
     audio.unlock();
-    audio.playMusic('title');
+    // The opening theme is for the title screen only, so the ending runs on its victory fanfare.
+    // stopMusic() also fades out any fanfare, so it must run before victory().
+    audio.stopMusic();
     audio.victory();
   }, [audio]);
 
