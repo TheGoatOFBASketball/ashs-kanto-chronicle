@@ -1,0 +1,1602 @@
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { ITEMS, ITEM_ORDER, MOVES, TACTICS, elementColor } from '../game/data';
+import {
+  addBond,
+  awardEvs,
+  awardExp,
+  bondCanHangOn,
+  bondCritBonus,
+  bondEvadeBonus,
+  bondOf,
+  checkEvolution,
+  cloneBag,
+  cloneCreature,
+  expToNext,
+  firstAliveIndex,
+  partyHasAlive,
+  speciesOf,
+  typeMultiplier,
+} from '../game/logic';
+import { drawCreature, drawPokeball } from '../game/pixels';
+import { drawBattleBackground } from '../game/scenes';
+import type { AudioEngine } from '../game/audio';
+import type { Bag, BattleOutcome, BattleSetup, Creature, ItemId, MoveDef, Stages, TacticId } from '../game/types';
+import { PixelSprite } from './PixelSprite';
+
+interface Props {
+  setup: BattleSetup;
+  party: Creature[];
+  box: Creature[];
+  bag: Bag;
+  coins: number;
+  seen: string[];
+  caught: string[];
+  /** Number of badges earned so far; gates the Field Tactics. */
+  badgeCount: number;
+  audio: AudioEngine;
+  onFinish: (outcome: BattleOutcome) => void;
+}
+
+type BPhase = 'intro' | 'menu' | 'fight' | 'bag' | 'party' | 'tactic' | 'busy' | 'over';
+
+interface BallFx {
+  createdAt: number;
+  shakes: number;
+  success: boolean;
+}
+
+interface Fx {
+  playerHitAt: number;
+  enemyHitAt: number;
+  playerLungeAt: number;
+  enemyLungeAt: number;
+  ball: BallFx | null;
+}
+
+interface BState {
+  setup: BattleSetup;
+  party: Creature[];
+  activeIndex: number;
+  box: Creature[];
+  opp: Creature[];
+  oppIndex: number;
+  bag: Bag;
+  coins: number;
+  seen: Set<string>;
+  caught: Set<string>;
+  phase: BPhase;
+  message: string;
+  notice: string;
+  busy: boolean;
+  forcedSwitch: boolean;
+  playerStages: Stages;
+  oppStages: Stages;
+  fx: Fx;
+  turns: number;
+  runAttempts: number;
+  caughtSpecies?: string;
+  bagHover: ItemId;
+  /* Anime mechanics */
+  tacticUsed: TacticId | null;
+  counterTurnsLeft: number;
+  switchMomentum: boolean;
+  hangOnUsed: boolean;
+  foeSignatureDone: boolean;
+}
+
+interface Focus {
+  menu: number;
+  moves: number;
+  bag: number;
+  party: number;
+  tactic: number;
+}
+
+const STRUGGLE: MoveDef = {
+  id: 'struggle',
+  name: 'Struggle',
+  type: 'Normal',
+  power: 40,
+  accuracy: 100,
+  pp: 1,
+  description: 'A desperate tackle used when every move is out of PP.',
+};
+
+const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const waitUntil = async (target: number) => {
+  const ms = target - performance.now();
+  if (ms > 0) await pause(ms);
+};
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const now = () => performance.now();
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+const stageMult = (stage: number): number => (stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage));
+
+const effSpeed = (c: Creature, st: Stages): number => c.spd * stageMult(st.spd);
+
+const STAT_LABEL: Record<keyof Stages, string> = { atk: 'attack', def: 'defense', spd: 'speed' };
+
+function findUsableMoves(c: Creature): Array<{ inst: Creature['moves'][number]; index: number }> {
+  return c.moves
+    .map((inst, index) => ({ inst, index }))
+    .filter((x) => x.inst.pp > 0 && MOVES[x.inst.id]);
+}
+
+function labelFor(c: Creature, side: 'player' | 'foe'): string {
+  return side === 'foe' ? `Foe ${speciesOf(c).name}` : speciesOf(c).name;
+}
+
+function isRockOrGround(defender: Creature): boolean {
+  const sp = speciesOf(defender);
+  return sp.element === 'Rock' || sp.element === 'Ground' || sp.secondary === 'Rock' || sp.secondary === 'Ground';
+}
+
+/** Effective type multiplier, including the Aim for the Horn tactic. */
+function effectiveMultiplier(moveType: MoveDef['type'], defender: Creature, hornActive: boolean): number {
+  if (hornActive && moveType === 'Electric' && isRockOrGround(defender)) return 2;
+  return typeMultiplier(moveType, speciesOf(defender));
+}
+
+function calcDamage(
+  attacker: Creature,
+  defender: Creature,
+  move: MoveDef,
+  atkStage: number,
+  defStage: number,
+  crit: boolean,
+  hornActive: boolean,
+): { damage: number; eff: number } {
+  if (move.power <= 0) return { damage: 0, eff: 1 };
+  const eff = effectiveMultiplier(move.type, defender, hornActive);
+  if (eff <= 0) return { damage: 0, eff: 0 };
+  const atk = attacker.atk * stageMult(atkStage);
+  const def = defender.def * stageMult(defStage);
+  const base = Math.floor((((2 * attacker.level) / 5 + 2) * move.power * atk) / def / 50) + 2;
+  const stab = speciesOf(attacker).element === move.type ? 1.25 : 1;
+  const critMult = crit ? 1.5 : 1;
+  const rand = 0.85 + Math.random() * 0.15;
+  return { damage: Math.max(1, Math.floor(base * stab * eff * critMult * rand)), eff };
+}
+
+function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targetStages: Stages): MoveDef {
+  const usable = findUsableMoves(foe);
+  if (usable.length === 0) return STRUGGLE;
+  let best: MoveDef = MOVES[usable[0].inst.id];
+  let bestScore = -1;
+  for (const { inst } of usable) {
+    const move = MOVES[inst.id];
+    let score: number;
+    if (move.power > 0) {
+      score = move.power * typeMultiplier(move.type, speciesOf(target)) * (0.75 + Math.random() * 0.5);
+      if (speciesOf(foe).element === move.type) score *= 1.15;
+    } else if (move.effect?.kind === 'heal') {
+      score = foe.hp < foe.maxHp * 0.45 ? 90 : 8;
+    } else if (move.effect?.kind === 'atk' || move.effect?.kind === 'def' || move.effect?.kind === 'spd') {
+      const own = move.effect.target === 'self';
+      const st = own ? foeStages[move.effect.kind] : targetStages[move.effect.kind];
+      score = st < 2 && foe.hp > foe.maxHp * 0.5 ? 32 : 4;
+    } else {
+      score = 20;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = move;
+    }
+  }
+  return best;
+}
+
+function initialState(props: Props): BState {
+  const party = props.party.map(cloneCreature);
+  const opp = props.setup.opponentParty.map(cloneCreature);
+  const seen = new Set(props.seen);
+  for (const o of opp) seen.add(o.speciesId);
+  return {
+    setup: props.setup,
+    party,
+    activeIndex: firstAliveIndex(party),
+    box: props.box.map(cloneCreature),
+    opp,
+    oppIndex: 0,
+    bag: cloneBag(props.bag),
+    coins: props.coins,
+    seen,
+    caught: new Set(props.caught),
+    phase: 'intro',
+    message: '',
+    notice: '',
+    busy: true,
+    forcedSwitch: false,
+    playerStages: { atk: 0, def: 0, spd: 0 },
+    oppStages: { atk: 0, def: 0, spd: 0 },
+    fx: { playerHitAt: -9999, enemyHitAt: -9999, playerLungeAt: -9999, enemyLungeAt: -9999, ball: null },
+    turns: 0,
+    runAttempts: 0,
+    caughtSpecies: undefined,
+    bagHover: 'orb',
+    tacticUsed: null,
+    counterTurnsLeft: 0,
+    switchMomentum: false,
+    hangOnUsed: false,
+    foeSignatureDone: false,
+  };
+}
+
+export function BattleView(props: Props) {
+  const bRef = useRef<BState | null>(null);
+  if (!bRef.current) bRef.current = initialState(props);
+
+  const audio = props.audio;
+  const badgeCount = props.badgeCount;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const aliveRef = useRef(true);
+  const finishedRef = useRef(false);
+  const leaveTimerRef = useRef<number | null>(null);
+  const mountRef = useRef(now());
+  const [, force] = useReducer((n: number) => n + 1, 0);
+  const [leaving, setLeaving] = useState(false);
+  const [focus, setFocus] = useState<Focus>({ menu: 0, moves: 0, bag: 0, party: 0, tactic: 0 });
+  const focusRef = useRef<Focus>(focus);
+
+  const syncFocus = (next?: Partial<Focus>) => {
+    if (next) focusRef.current = { ...focusRef.current, ...next };
+    setFocus({ ...focusRef.current });
+  };
+
+  const b = () => bRef.current as BState;
+
+  const say = async (text: string, ms = 750): Promise<void> => {
+    const st = b();
+    st.message = text;
+    force();
+    await pause(ms);
+  };
+
+  const finish = (result: BattleOutcome['result']) => {
+    if (finishedRef.current || !aliveRef.current) return;
+    finishedRef.current = true;
+    const st = b();
+    st.phase = 'over';
+    setLeaving(true);
+    force();
+    const outcome: BattleOutcome = {
+      result,
+      party: st.party.map(cloneCreature),
+      box: st.box.map(cloneCreature),
+      bag: cloneBag(st.bag),
+      coins: st.coins,
+      seen: Array.from(st.seen),
+      caught: Array.from(st.caught),
+      caughtSpecies: st.caughtSpecies,
+      turns: st.turns,
+      defeatReward: 0,
+    };
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      if (aliveRef.current) props.onFinish(outcome);
+    }, 380);
+  };
+
+  const menuMessage = () => `What will ${speciesOf(b().party[b().activeIndex]).name} do?`;
+
+  const toMenu = () => {
+    const st = b();
+    st.phase = 'menu';
+    st.busy = false;
+    st.forcedSwitch = false;
+    st.notice = '';
+    st.message = menuMessage();
+    syncFocus({ menu: 0 });
+    force();
+  };
+
+  /* ------------------------- Signature phase ------------------------- */
+
+  const maybeSignature = async (): Promise<void> => {
+    const st = b();
+    const sig = st.setup.signature;
+    if (!sig || st.foeSignatureDone) return;
+    // The signature phase belongs to the leader's ace: the last Pokémon on their team.
+    if (st.oppIndex !== st.opp.length - 1) return;
+    const foe = st.opp[st.oppIndex];
+    if (foe.hp <= 0 || foe.hp > foe.maxHp * sig.atHpPct) return;
+    st.foeSignatureDone = true;
+    const foeName = speciesOf(foe).name;
+    const me = st.party[st.activeIndex];
+    audio.ui();
+    await say(sig.quote, 1250);
+    if (sig.foeBoosts) {
+      const risen: string[] = [];
+      (Object.keys(sig.foeBoosts) as Array<keyof Stages>).forEach((k) => {
+        const add = sig.foeBoosts?.[k] ?? 0;
+        if (add > 0) {
+          st.oppStages[k] = clamp(st.oppStages[k] + add, -3, 3);
+          risen.push(STAT_LABEL[k]);
+        }
+      });
+      if (risen.length) await say(`${foeName}'s ${risen.join(' and ')} rose!`, 850);
+    }
+    if (sig.playerDrops) {
+      const fallen: string[] = [];
+      (Object.keys(sig.playerDrops) as Array<keyof Stages>).forEach((k) => {
+        const drop = sig.playerDrops?.[k] ?? 0;
+        if (drop > 0) {
+          st.playerStages[k] = clamp(st.playerStages[k] - drop, -3, 3);
+          fallen.push(STAT_LABEL[k]);
+        }
+      });
+      if (fallen.length) await say(`${speciesOf(me).name}'s ${fallen.join(' and ')} fell!`, 850);
+    }
+    if (sig.healPct && foe.hp > 0) {
+      const healed = Math.min(foe.maxHp - foe.hp, Math.floor(foe.maxHp * sig.healPct));
+      if (healed > 0) {
+        foe.hp += healed;
+        audio.heal();
+        await say(`${foeName} recovered ${healed} HP!`, 800);
+      }
+    }
+    force();
+  };
+
+  /* ------------------------- Move execution ------------------------- */
+
+  const executeMove = async (side: 'player' | 'foe', moveId: string): Promise<void> => {
+    const st = b();
+    const attacker = side === 'player' ? st.party[st.activeIndex] : st.opp[st.oppIndex];
+    const defender = side === 'player' ? st.opp[st.oppIndex] : st.party[st.activeIndex];
+    const move = MOVES[moveId] ?? STRUGGLE;
+    const atkStages = side === 'player' ? st.playerStages : st.oppStages;
+    const defStages = side === 'player' ? st.oppStages : st.playerStages;
+    const attLabel = labelFor(attacker, side);
+    const defLabel = labelFor(defender, side === 'player' ? 'foe' : 'player');
+    const hornActive = side === 'player' && st.tacticUsed === 'horn';
+
+    const inst = attacker.moves.find((m) => m.id === moveId && m.pp > 0);
+    if (inst) inst.pp = Math.max(0, inst.pp - 1);
+
+    await say(`${attLabel} used ${move.name}!`, 420);
+    if (side === 'player') st.fx.playerLungeAt = now();
+    else st.fx.enemyLungeAt = now();
+    force();
+    await pause(130);
+
+    // Bond perk: a partner with high bond can read a foe's move and dodge it.
+    if (side === 'foe') {
+      const dodge = bondEvadeBonus(bondOf(defender));
+      if (dodge > 0 && Math.random() < dodge) {
+        audio.ui();
+        await say(`${defLabel} read the move and dodged!`, 780);
+        return;
+      }
+    }
+
+    if (Math.random() * 100 >= move.accuracy) {
+      await say(`${attLabel}'s attack missed!`, 650);
+      return;
+    }
+
+    // Status moves: buffs, debuffs and healing.
+    if (move.power <= 0 && move.effect) {
+      const effect = move.effect;
+      if (effect.kind === 'heal') {
+        const healed = Math.min(attacker.maxHp - attacker.hp, Math.floor(attacker.maxHp * (effect.amount ?? 0.4)));
+        attacker.hp += healed;
+        if (side === 'player') audio.heal();
+        force();
+        if (healed > 0) await say(`${attLabel} recovered ${healed} HP!`, 750);
+        else await say(`${attLabel} is already at full health!`, 700);
+        return;
+      }
+      const targetStages = effect.target === 'self' ? atkStages : defStages;
+      if (effect.kind !== 'atk' && effect.kind !== 'def' && effect.kind !== 'spd') return;
+      const statName = STAT_LABEL[effect.kind];
+      const delta = (effect.stages ?? 1) * (effect.target === 'self' ? 1 : -1);
+      const owner = effect.target === 'self' ? attLabel : defLabel;
+      const current = targetStages[effect.kind];
+      const next = clamp(current + delta, -3, 3);
+      if (next === current) {
+        await say(`${owner}'s ${statName} won't go any ${delta > 0 ? 'higher' : 'lower'}!`, 700);
+      } else {
+        targetStages[effect.kind] = next;
+        if (side === 'player') audio.ui();
+        force();
+        await say(`${owner}'s ${statName} ${delta > 0 ? 'rose' : 'fell'}${Math.abs(delta) > 1 ? ' sharply' : ''}!`, 750);
+      }
+      return;
+    }
+
+    // Damaging moves.
+    const critChance = 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0);
+    const crit = Math.random() < critChance;
+    const { damage, eff } = calcDamage(attacker, defender, move, atkStages.atk, defStages.def, crit, hornActive);
+
+    if (eff <= 0) {
+      await say(`It doesn't affect ${defLabel}...`, 800);
+      return;
+    }
+
+    // Counter Shield: foe damage drops by 40% for 3 turns and some bounces back.
+    const shieldActive = side === 'foe' && st.counterTurnsLeft > 0;
+    let finalDamage = damage;
+    let reflected = 0;
+    if (shieldActive) {
+      finalDamage = Math.max(1, Math.floor(damage * 0.6));
+      reflected = Math.max(1, Math.floor(finalDamage * 0.25));
+    }
+
+    // Bond perk: at bond 80+ a partner can hang on at 1 HP, once per battle.
+    let hungOn = false;
+    if (side === 'foe' && defender.hp - finalDamage <= 0 && !st.hangOnUsed && bondCanHangOn(bondOf(defender))) {
+      hungOn = true;
+      st.hangOnUsed = true;
+    }
+
+    if (hungOn) defender.hp = 1;
+    else defender.hp = Math.max(0, defender.hp - finalDamage);
+
+    if (side === 'player') st.fx.enemyHitAt = now();
+    else st.fx.playerHitAt = now();
+    force();
+    audio.hit(hungOn || eff > 1 || crit);
+    await pause(260);
+    if (crit) await say('A critical hit!', 480);
+    if (eff > 1) await say(hornActive && move.type === 'Electric' && typeMultiplier(move.type, speciesOf(defender)) <= 1 ? 'Aim for the Horn! It is super effective!' : "It's super effective!", 520);
+    else if (eff < 1) await say("It's not very effective...", 500);
+    else if (!crit) await pause(140);
+
+    if (hungOn) {
+      await say(`${defLabel} hung on with 1 HP! Its bond with you kept it standing!`, 1150);
+    } else if (defender.hp <= 0) {
+      audio.faint();
+      await say(`${defLabel} fainted!`, 800);
+    }
+
+    // Drain moves heal the attacker for part of the damage dealt.
+    if (move.effect?.kind === 'drain' && attacker.hp > 0 && attacker.hp < attacker.maxHp && !hungOn) {
+      const drained = Math.min(attacker.maxHp - attacker.hp, Math.max(1, Math.floor(finalDamage * (move.effect.amount ?? 0.5))));
+      if (drained > 0) {
+        attacker.hp += drained;
+        if (side === 'player') audio.heal();
+        force();
+        await say(`${attLabel} drained ${drained} HP!`, 650);
+      }
+    }
+
+    // The shield only spins and reflects while its partner is still standing.
+    if (shieldActive && defender.hp > 0) {
+      st.counterTurnsLeft = Math.max(0, st.counterTurnsLeft - 1);
+      const foe = st.opp[st.oppIndex];
+      if (reflected > 0 && foe.hp > 0) {
+        foe.hp = Math.max(0, foe.hp - reflected);
+        st.fx.enemyHitAt = now();
+        audio.hit(false);
+        force();
+        await say(`Counter Shield bounced ${reflected} damage back at ${speciesOf(foe).name}!`, 900);
+        if (foe.hp <= 0) {
+          audio.faint();
+          await say(`Foe ${speciesOf(foe).name} fainted!`, 800);
+        }
+      }
+      await say(st.counterTurnsLeft > 0 ? `Counter Shield holds for ${st.counterTurnsLeft} more turn${st.counterTurnsLeft > 1 ? 's' : ''}.` : 'Counter Shield faded.', 650);
+    }
+  };
+
+  /* ------------------------- Faint handling ------------------------- */
+
+  const handlePlayerFaint = async (): Promise<void> => {
+    const st = b();
+    st.counterTurnsLeft = 0;
+    if (partyHasAlive(st.party)) {
+      st.phase = 'party';
+      st.busy = false;
+      st.forcedSwitch = true;
+      st.message = 'Choose your next Pokémon.';
+      syncFocus({ party: firstAliveIndex(st.party) });
+      force();
+      return;
+    }
+    st.phase = 'busy';
+    st.busy = true;
+    force();
+    audio.defeat();
+    await say(`${speciesOf(st.party[st.activeIndex]).name} is out of energy...`, 800);
+    await say('You have no Pokémon left that can battle!', 900);
+    await say('You hurry back to the last Pokémon Center...', 1000);
+    finish('lose');
+  };
+
+  const handleOppFaint = async (): Promise<void> => {
+    const st = b();
+    const next = st.opp.findIndex((c, i) => i > st.oppIndex && c.hp > 0);
+    if (next >= 0) {
+      st.oppIndex = next;
+      st.oppStages = { atk: 0, def: 0, spd: 0 };
+      force();
+      await pause(250);
+      await say(`${st.setup.opponentName} sent out ${speciesOf(st.opp[next]).name}!`, 700);
+      toMenu();
+      return;
+    }
+
+    // Victory!
+    st.phase = 'busy';
+    st.busy = true;
+    force();
+    audio.victory();
+    await say('You won the battle!', 900);
+    const active = st.party[st.activeIndex];
+    let totalExp = 0;
+    for (const fallen of st.opp) {
+      const sp = speciesOf(fallen);
+      totalExp += Math.floor(sp.expYield * fallen.level * 0.45 * (st.setup.kind === 'trainer' ? 1.5 : 1));
+    }
+    if (totalExp > 0) {
+      const benchExp = Math.floor(totalExp * 0.25);
+      const msgs: string[] = [];
+      const activeMsgs = awardExp(active, totalExp);
+      msgs.push(...activeMsgs);
+      st.party.forEach((c, i) => {
+        if (i === st.activeIndex) return;
+        msgs.push(...awardExp(c, benchExp));
+      });
+      for (const msg of msgs) {
+        if (msg.includes('grew to')) audio.levelUp();
+        force();
+        await say(msg, msg.includes('grew to') || msg.includes('learned') ? 900 : 620);
+      }
+      for (const c of st.party) {
+        const sp = speciesOf(c);
+        if (sp.evolvesTo && sp.evolveLevel && c.level >= sp.evolveLevel) {
+          await say(`What? ${sp.name} is evolving!`, 900);
+          audio.evolve();
+          await pause(450);
+          const evoMsg = checkEvolution(c);
+          force();
+          if (evoMsg) await say(evoMsg, 1100);
+        }
+      }
+    }
+    if (st.setup.reward > 0) {
+      st.coins += st.setup.reward;
+      force();
+      await say(`You received ${fmt(st.setup.reward)} coins for the win!`, 800);
+    }
+    for (const fallen of st.opp) awardEvs(st.party, speciesOf(fallen));
+
+    // Bond growth: alive +1, active +1, Gym or Rival +2 extra, League +1 more.
+    const bonus = (st.setup.isGym || st.setup.isRival ? 2 : 0) + (st.setup.isLeague ? 1 : 0);
+    let activeGain = 0;
+    let activeBond = 0;
+    st.party.forEach((c, i) => {
+      if (c.hp <= 0) return;
+      const gain = 1 + (i === st.activeIndex ? 1 : 0) + bonus;
+      addBond(c, gain);
+      if (i === st.activeIndex) {
+        activeGain = gain;
+        activeBond = bondOf(c);
+      }
+    });
+    if (active.hp > 0 && activeGain > 0) {
+      audio.save();
+      await say(`${speciesOf(active).name}'s bond with you grew! (+${activeGain}, now Bond ${activeBond})`, 1000);
+    }
+    finish('win');
+  };
+
+  const enemyFreeHit = async (): Promise<void> => {
+    const st = b();
+    const foe = st.opp[st.oppIndex];
+    const me = st.party[st.activeIndex];
+    if (foe.hp <= 0) {
+      await handleOppFaint();
+      return;
+    }
+    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages);
+    await executeMove('foe', foeMove.id);
+    if (me.hp <= 0) {
+      await handlePlayerFaint();
+      return;
+    }
+    if (foe.hp <= 0) {
+      await handleOppFaint();
+      return;
+    }
+    st.turns += 1;
+    toMenu();
+  };
+
+  /* --------------------------- Player turns -------------------------- */
+
+  const playerUseMove = async (moveIndex: number): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'fight') return;
+    st.phase = 'busy';
+    st.busy = true;
+    force();
+
+    const me = st.party[st.activeIndex];
+    const foe = st.opp[st.oppIndex];
+    const myMove: MoveDef = moveIndex >= 0 ? MOVES[me.moves[moveIndex].id] : STRUGGLE;
+    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages);
+
+    const myPriority = myMove.priority ?? 0;
+    const foePriority = foeMove.priority ?? 0;
+    const mySpeed = effSpeed(me, st.playerStages);
+    const foeSpeed = effSpeed(foe, st.oppStages);
+    const foeFirst = foePriority > myPriority || (foePriority === myPriority && foeSpeed > mySpeed);
+
+    const order: Array<'player' | 'foe'> = foeFirst ? ['foe', 'player'] : ['player', 'foe'];
+    for (const side of order) {
+      if (st.opp[st.oppIndex].hp <= 0 || st.party[st.activeIndex].hp <= 0) break;
+      if (side === 'player') {
+        await executeMove('player', myMove.id);
+        // The signature phase only answers a damaging hit that actually landed.
+        if (myMove.power > 0 && st.opp[st.oppIndex].hp > 0) await maybeSignature();
+      } else {
+        await executeMove('foe', foeMove.id);
+      }
+    }
+
+    if (st.opp[st.oppIndex].hp <= 0) {
+      await handleOppFaint();
+      return;
+    }
+    if (st.party[st.activeIndex].hp <= 0) {
+      await handlePlayerFaint();
+      return;
+    }
+    st.turns += 1;
+    toMenu();
+  };
+
+  const openFight = () => {
+    const st = b();
+    if (st.busy || st.phase !== 'menu') return;
+    audio.ui();
+    st.phase = 'fight';
+    st.notice = '';
+    syncFocus({ moves: 0 });
+    force();
+  };
+
+  const openBag = () => {
+    const st = b();
+    if (st.busy || st.phase !== 'menu') return;
+    audio.ui();
+    st.phase = 'bag';
+    st.notice = '';
+    st.bagHover = ITEM_ORDER[0];
+    syncFocus({ bag: 0 });
+    force();
+  };
+
+  const openParty = () => {
+    const st = b();
+    if (st.busy || st.phase !== 'menu') return;
+    audio.ui();
+    st.phase = 'party';
+    st.forcedSwitch = false;
+    st.message = 'Choose a Pokémon to switch in.';
+    const idx = st.party.findIndex((c, i) => c.hp > 0 && i !== st.activeIndex);
+    syncFocus({ party: idx >= 0 ? idx : st.activeIndex });
+    force();
+  };
+
+  const openTactic = () => {
+    const st = b();
+    if (st.busy || st.phase !== 'menu') return;
+    if (st.tacticUsed) {
+      audio.cancel();
+      st.notice = 'You already used your Field Tactic this battle.';
+      force();
+      window.setTimeout(() => {
+        const cur = bRef.current;
+        if (cur && cur.phase === 'menu') {
+          cur.notice = '';
+          force();
+        }
+      }, 1400);
+      return;
+    }
+    audio.ui();
+    st.phase = 'tactic';
+    st.notice = '';
+    syncFocus({ tactic: 0 });
+    force();
+  };
+
+  const pickTactic = async (id: TacticId): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'tactic' || st.tacticUsed) return;
+    const def = TACTICS.find((t) => t.id === id);
+    if (!def) return;
+    if (def.unlockBadges > badgeCount) {
+      audio.cancel();
+      st.notice = `${def.name} is locked. ${def.hint}.`;
+      force();
+      return;
+    }
+    st.tacticUsed = id;
+    st.phase = 'busy';
+    st.busy = true;
+    st.notice = '';
+    audio.confirm();
+    force();
+    if (id === 'horn') {
+      await say('Aim for the Horn! Pikachu will target weak points - Electric moves now hit Rock and Ground Pokémon hard!', 1250);
+    } else if (id === 'counter') {
+      st.counterTurnsLeft = 3;
+      await say('Counter Shield! Pikachu spins an electric shield. Foe damage drops for 3 turns, and some damage bounces back!', 1250);
+    } else {
+      st.switchMomentum = true;
+      await say('Fast-Switch Momentum! Your next switch will be fast and free, and your partner will get a Speed boost!', 1250);
+    }
+    toMenu();
+  };
+
+  const backToMenu = () => {
+    const st = b();
+    if (st.phase === 'party' && st.forcedSwitch) return;
+    if (st.phase === 'fight' || st.phase === 'bag' || st.phase === 'party' || st.phase === 'tactic') {
+      audio.cancel();
+      toMenu();
+    }
+  };
+
+  const switchTo = async (index: number): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'party') return;
+    const target = st.party[index];
+    const oldIndex = st.activeIndex;
+    if (!target) return;
+    if (index === oldIndex) {
+      if (!st.forcedSwitch) {
+        audio.cancel();
+        toMenu();
+      }
+      return;
+    }
+    if (target.hp <= 0) {
+      audio.cancel();
+      st.message = `${speciesOf(target).name} has no energy left!`;
+      force();
+      await pause(700);
+      st.message = st.forcedSwitch ? 'Choose your next Pokémon.' : 'Choose a Pokémon to switch in.';
+      force();
+      return;
+    }
+    const forced = st.forcedSwitch;
+    audio.confirm();
+    st.forcedSwitch = false;
+    st.playerStages = { atk: 0, def: 0, spd: 0 };
+    st.counterTurnsLeft = 0;
+
+    if (forced) {
+      st.busy = true;
+      st.phase = 'busy';
+      st.activeIndex = index;
+      st.message = `Go! ${speciesOf(target).name}!`;
+      force();
+      await pause(650);
+      toMenu();
+      return;
+    }
+
+    st.busy = true;
+    st.phase = 'busy';
+    st.message = `Come back, ${speciesOf(st.party[oldIndex]).name}!`;
+    force();
+    await pause(500);
+    st.activeIndex = index;
+
+    if (st.switchMomentum) {
+      st.switchMomentum = false;
+      st.playerStages = { atk: 0, def: 0, spd: 1 };
+      await say(`Go! ${speciesOf(target).name}! Fast-Switch Momentum!`, 800);
+      await say(`No free hit for the foe, and ${speciesOf(target).name}'s speed rose!`, 950);
+      st.turns += 1;
+      toMenu();
+      return;
+    }
+
+    await say(`Go! ${speciesOf(target).name}!`, 600);
+    await enemyFreeHit();
+  };
+
+  const useItem = async (itemId: ItemId): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'bag') return;
+    const item = ITEMS[itemId];
+    if (st.bag[itemId] <= 0) return;
+    const me = st.party[st.activeIndex];
+
+    if (itemId === 'orb') {
+      if (st.setup.kind === 'trainer') {
+        audio.cancel();
+        st.notice = 'You cannot catch another trainer\'s Pokémon!';
+        force();
+        await pause(1100);
+        if (b().phase === 'bag') st.notice = '';
+        force();
+        return;
+      }
+      await throwOrb();
+      return;
+    }
+
+    if (itemId === 'potion' || itemId === 'superpotion') {
+      const amount = itemId === 'potion' ? 30 : 70;
+      if (me.hp <= 0) {
+        audio.cancel();
+        st.notice = `${speciesOf(me).name} has fainted. Wake it with a Revive or switch Pokémon.`;
+        force();
+        await pause(1200);
+        if (b().phase === 'bag') st.notice = '';
+        force();
+        return;
+      }
+      if (me.hp >= me.maxHp) {
+        audio.cancel();
+        st.notice = `${speciesOf(me).name} is already at full HP!`;
+        force();
+        await pause(1100);
+        if (b().phase === 'bag') st.notice = '';
+        force();
+        return;
+      }
+      st.phase = 'busy';
+      st.busy = true;
+      st.bag[itemId] -= 1;
+      const healed = Math.min(amount, me.maxHp - me.hp);
+      me.hp += healed;
+      audio.heal();
+      await say(`You used a ${item.name}. ${speciesOf(me).name} recovered ${healed} HP!`, 950);
+      await enemyFreeHit();
+      return;
+    }
+
+    // Revive wakes the first fainted ally.
+    const fallen = st.party.findIndex((c) => c.hp <= 0);
+    if (fallen < 0) {
+      audio.cancel();
+      st.notice = 'None of your Pokémon have fainted. Save the Revive for later!';
+      force();
+      await pause(1100);
+      if (b().phase === 'bag') st.notice = '';
+      force();
+      return;
+    }
+    st.phase = 'busy';
+    st.busy = true;
+    st.bag[itemId] -= 1;
+    const target = st.party[fallen];
+    target.hp = Math.max(1, Math.floor(target.maxHp / 2));
+    audio.heal();
+    force();
+    await say(`You used a ${item.name}. ${speciesOf(target).name} woke up!`, 1000);
+    await enemyFreeHit();
+  };
+
+  const throwOrb = async (): Promise<void> => {
+    const st = b();
+    const foe = st.opp[st.oppIndex];
+    const sp = speciesOf(foe);
+    if (st.bag.orb <= 0) return;
+    st.phase = 'busy';
+    st.busy = true;
+    st.bag.orb -= 1;
+    force();
+    audio.orbThrow();
+    await say('You threw a Poké Ball!', 560);
+
+    const hpFactor = 1 - 0.65 * (foe.hp / Math.max(1, foe.maxHp));
+    const chance = clamp(sp.catchRate * hpFactor, 0.06, 0.95);
+    const success = Math.random() < chance;
+    const createdAt = now();
+    const shakes = success ? 3 : Math.floor(Math.random() * 3);
+    st.fx.ball = { createdAt, shakes, success };
+    force();
+
+    await waitUntil(createdAt + 640);
+    for (let i = 0; i < shakes; i += 1) {
+      audio.catchShake();
+      await waitUntil(createdAt + 650 + (i + 1) * 270 - 12);
+    }
+    await waitUntil(createdAt + 1480);
+
+    if (success) {
+      st.fx.ball = { ...st.fx.ball, createdAt, shakes, success: true };
+      audio.catchSuccess();
+      st.caught.add(sp.id);
+      st.caughtSpecies = sp.id;
+      force();
+      await say(`Gotcha! ${sp.name} was caught!`, 800);
+      const caught = cloneCreature(foe);
+      caught.hp = Math.max(1, caught.hp);
+      if (st.party.length < 6) {
+        st.party.push(caught);
+        await say(`${sp.name} joined your team!`, 850);
+      } else {
+        st.box.push(caught);
+        await say(`${sp.name} was sent to the PC Box.`, 900);
+      }
+      finish('caught');
+      return;
+    }
+
+    st.fx.ball = null;
+    audio.catchBreak();
+    force();
+    await say(`Oh no! ${sp.name} broke free!`, 760);
+    await enemyFreeHit();
+  };
+
+  const tryRun = async (): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'menu') return;
+    if (st.setup.kind === 'trainer') {
+      audio.cancel();
+      st.phase = 'busy';
+      st.busy = true;
+      await say("You can't run from a trainer battle!", 850);
+      toMenu();
+      return;
+    }
+    st.phase = 'busy';
+    st.busy = true;
+    st.runAttempts += 1;
+    const me = st.party[st.activeIndex];
+    const foe = st.opp[st.oppIndex];
+    const odds = clamp(0.55 + (st.runAttempts - 1) * 0.16 + (me.spd - foe.spd) * 0.01, 0.35, 0.95);
+    force();
+    if (Math.random() < odds) {
+      audio.confirm();
+      await say('You got away safely!', 750);
+      finish('run');
+      return;
+    }
+    audio.cancel();
+    await say("Couldn't get away!", 700);
+    await enemyFreeHit();
+  };
+
+  /* ----------------------------- Focus UI ---------------------------- */
+
+  const usableMoves = () => {
+    const st = b();
+    return findUsableMoves(st.party[st.activeIndex]);
+  };
+
+  const moveGrid = (dir: 'up' | 'down' | 'left' | 'right', key: 'menu' | 'moves' | 'party', cols: number, total: number) => {
+    if (total <= 0) return;
+    let i = focusRef.current[key];
+    if (dir === 'left') i = i % cols === 0 ? i : i - 1;
+    else if (dir === 'right') i = i % cols === cols - 1 || i + 1 >= total ? i : i + 1;
+    else if (dir === 'up') i = i - cols >= 0 ? i - cols : i;
+    else if (dir === 'down') i = i + cols < total ? i + cols : i;
+    if (i === focusRef.current[key]) return;
+    focusRef.current = { ...focusRef.current, [key]: i };
+    setFocus({ ...focusRef.current });
+    if (key === 'menu') audio.ui();
+  };
+
+  const changeBagFocus = (delta: number) => {
+    const next = clamp(focusRef.current.bag + delta, 0, ITEM_ORDER.length - 1);
+    if (next === focusRef.current.bag) return;
+    focusRef.current = { ...focusRef.current, bag: next };
+    setFocus({ ...focusRef.current });
+    const st = b();
+    st.bagHover = ITEM_ORDER[next];
+    audio.ui();
+    force();
+  };
+
+  const setMenuFocus = (i: number) => {
+    if (focusRef.current.menu === i) return;
+    focusRef.current = { ...focusRef.current, menu: i };
+    setFocus({ ...focusRef.current });
+  };
+  const setMoveFocus = (i: number) => {
+    if (focusRef.current.moves === i) return;
+    focusRef.current = { ...focusRef.current, moves: i };
+    setFocus({ ...focusRef.current });
+  };
+  const setPartyFocus = (i: number) => {
+    if (focusRef.current.party === i) return;
+    focusRef.current = { ...focusRef.current, party: i };
+    setFocus({ ...focusRef.current });
+  };
+  const setBagFocus = (i: number) => {
+    const st = b();
+    focusRef.current = { ...focusRef.current, bag: i };
+    setFocus({ ...focusRef.current });
+    if (st.bagHover !== ITEM_ORDER[i]) {
+      st.bagHover = ITEM_ORDER[i];
+      force();
+    }
+  };
+  const setTacticFocus = (i: number) => {
+    if (focusRef.current.tactic === i) return;
+    focusRef.current = { ...focusRef.current, tactic: i };
+    setFocus({ ...focusRef.current });
+  };
+
+  const activateMenu = (i: number) => {
+    const st = b();
+    if (i === 0) openFight();
+    else if (i === 1) openBag();
+    else if (i === 2) openParty();
+    else if (i === 3) openTactic();
+    else if (i === 4) void tryRun();
+    else if (st.phase === 'menu') force();
+  };
+
+  const confirmAction = () => {
+    const st = b();
+    const f = focusRef.current;
+    if (st.phase === 'menu') {
+      activateMenu(f.menu);
+    } else if (st.phase === 'fight') {
+      const usable = usableMoves();
+      if (usable.length === 0) void playerUseMove(-1);
+      else {
+        const target = usable[clamp(f.moves, 0, usable.length - 1)];
+        if (target) void playerUseMove(target.index);
+      }
+    } else if (st.phase === 'bag') {
+      const itemId = ITEM_ORDER[clamp(f.bag, 0, ITEM_ORDER.length - 1)];
+      if (b().bag[itemId] > 0) void useItem(itemId);
+    } else if (st.phase === 'party') {
+      void switchTo(clamp(f.party, 0, st.party.length - 1));
+    } else if (st.phase === 'tactic') {
+      const t = TACTICS[clamp(f.tactic, 0, TACTICS.length - 1)];
+      if (t) void pickTactic(t.id);
+    }
+  };
+
+  const handlersRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  handlersRef.current = (e: KeyboardEvent) => {
+    const st = b();
+    const k = e.key.toLowerCase();
+    const isUp = k === 'arrowup' || k === 'w';
+    const isDown = k === 'arrowdown' || k === 's';
+    const isLeft = k === 'arrowleft' || k === 'a';
+    const isRight = k === 'arrowright' || k === 'd';
+    const isConfirm = k === 'z' || k === 'enter' || k === ' ';
+    const isCancel = k === 'x' || k === 'escape' || k === 'backspace';
+    if (!isUp && !isDown && !isLeft && !isRight && !isConfirm && !isCancel) return;
+    if (st.phase === 'menu' || st.phase === 'fight' || st.phase === 'party' || st.phase === 'tactic') {
+      if (isCancel) {
+        if (st.phase !== 'menu') {
+          e.preventDefault();
+          backToMenu();
+        } else {
+          e.preventDefault();
+        }
+        return;
+      }
+      e.preventDefault();
+      const dir = isUp ? 'up' : isDown ? 'down' : isLeft ? 'left' : isRight ? 'right' : null;
+      if (dir) {
+        if (st.phase === 'menu') moveGrid(dir, 'menu', 3, 5);
+        else if (st.phase === 'fight') {
+          if (usableMoves().length === 0) return;
+          moveGrid(dir, 'moves', 2, usableMoves().length);
+        } else if (st.phase === 'tactic') {
+          const cur = focusRef.current.tactic;
+          let ni = cur;
+          if (dir === 'left' || dir === 'up') ni = Math.max(0, cur - 1);
+          else if (dir === 'right' || dir === 'down') ni = Math.min(TACTICS.length - 1, cur + 1);
+          if (ni !== cur) {
+            setTacticFocus(ni);
+            audio.ui();
+          }
+        } else if (st.phase === 'party') {
+          const cols = 2;
+          const total = st.party.length;
+          const f = focusRef.current;
+          const idx = f.party;
+          let ni = idx;
+          if (dir === 'left') ni = idx % cols === 0 ? idx : idx - 1;
+          else if (dir === 'right') ni = idx % cols === cols - 1 || idx + 1 >= total ? idx : idx + 1;
+          else if (dir === 'up') ni = idx - cols >= 0 ? idx - cols : idx;
+          else if (dir === 'down') ni = idx + cols < total ? idx + cols : idx;
+          if (ni !== idx) {
+            setPartyFocus(ni);
+            audio.ui();
+          }
+        }
+        return;
+      }
+      if (isConfirm) {
+        e.preventDefault();
+        audio.ui();
+        confirmAction();
+      }
+      return;
+    }
+    if (st.phase === 'bag') {
+      e.preventDefault();
+      if (isUp || isLeft) changeBagFocus(-1);
+      else if (isDown || isRight) changeBagFocus(1);
+      else if (isConfirm) {
+        const itemId = ITEM_ORDER[clamp(focusRef.current.bag, 0, ITEM_ORDER.length - 1)];
+        audio.ui();
+        if (b().bag[itemId] > 0) void useItem(itemId);
+      } else if (isCancel) {
+        audio.cancel();
+        toMenu();
+      }
+    }
+  };
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => handlersRef.current(e);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  /* --------------------------- Battle intro -------------------------- */
+
+  useEffect(() => {
+    aliveRef.current = true;
+    const run = async () => {
+      const st = b();
+      audio.encounter();
+      const foeLead = st.opp[0];
+      if (st.setup.kind === 'trainer') {
+        await say(`${st.setup.title} ${st.setup.opponentName} wants to battle!`, 950);
+        await say(`${st.setup.opponentName} sent out ${speciesOf(foeLead).name}!`, 700);
+      } else {
+        await say(`A wild ${speciesOf(foeLead).name} appeared!`, 900);
+      }
+      await say(`Go! ${speciesOf(st.party[st.activeIndex]).name}!`, 650);
+      st.busy = false;
+      st.message = `What will ${speciesOf(st.party[st.activeIndex]).name} do?`;
+      st.phase = 'menu';
+      focusRef.current = { menu: 0, moves: 0, bag: 0, party: 0, tactic: 0 };
+      setFocus({ ...focusRef.current });
+      force();
+    };
+    void run();
+    return () => {
+      aliveRef.current = false;
+      if (leaveTimerRef.current !== null) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+    };
+    // This sequence starts exactly once when the battle opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* --------------------------- Canvas loop --------------------------- */
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let raf = 0;
+    const draw = (t: number) => {
+      if (!aliveRef.current) return;
+      const st = bRef.current;
+      if (!st) return;
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, 480, 320);
+      drawBattleBackground(ctx, st.setup.background, t / 1000);
+
+      const mount = mountRef.current;
+      const intro = t - mount;
+      const enemyEnter = 1 - clamp((intro - 120) / 480, 0, 1);
+      const allyEnter = 1 - clamp((intro - 480) / 480, 0, 1);
+
+      const foe = st.opp[st.oppIndex];
+      const me = st.party[st.activeIndex];
+      const fx = st.fx;
+
+      // Enemy sprite.
+      const ball = fx.ball;
+      let hideEnemy = foe.hp <= 0;
+      if (ball) {
+        const bt = t - ball.createdAt;
+        if (bt >= 460 && (ball.success || bt < 1470)) hideEnemy = true;
+      }
+      if (!hideEnemy) {
+        const age = t - fx.enemyHitAt;
+        const flash = age >= 0 && age < 150;
+        const shake = age >= 0 && age < 280 ? Math.sin(age / 22) * 6 * (1 - age / 280) : 0;
+        const lungeAge = t - fx.enemyLungeAt;
+        const lunge = lungeAge >= 0 && lungeAge < 190 ? Math.sin((lungeAge / 190) * Math.PI) : 0;
+        const slide = enemyEnter * 220;
+        drawCreature(ctx, foe.speciesId, 335 + slide + shake + lunge * 24, 150 + lunge * 16, 6, {
+          flash,
+          flip: false,
+          shadow: true,
+        });
+      }
+
+      // Ally sprite (with Counter Shield ring while active).
+      if (me.hp > 0) {
+        const age = t - fx.playerHitAt;
+        const flash = age >= 0 && age < 150;
+        const shake = age >= 0 && age < 280 ? Math.sin(age / 22) * 6 * (1 - age / 280) : 0;
+        const lungeAge = t - fx.playerLungeAt;
+        const lunge = lungeAge >= 0 && lungeAge < 190 ? Math.sin((lungeAge / 190) * Math.PI) : 0;
+        const slide = allyEnter * 260;
+        const scale = speciesOf(me).evolvesTo ? 8 : 7;
+        const ax = 122 - slide + shake + lunge * 30;
+        const ay = 234 - lunge * 18 + (speciesOf(me).evolvesTo ? 6 : 0);
+        if (st.counterTurnsLeft > 0) {
+          const spin = t / 240;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 224, 102, 0.85)';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(ax, ay - 30, 52, 16, 0, spin, spin + Math.PI * 1.4);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(ax, ay - 30, 44, 12, 0, spin + Math.PI, spin + Math.PI * 1.7);
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawCreature(ctx, me.speciesId, ax, ay, scale, {
+          flash,
+          flip: true,
+          shadow: true,
+        });
+      }
+
+      // Poké Ball flight and wobble.
+      if (ball) {
+        const bt = t - ball.createdAt;
+        if (bt >= 0 && bt < 1500) {
+          if (bt < 460) {
+            const p = bt / 460;
+            const x = 76 + (335 - 76) * p;
+            const y = 204 + (124 - 204) * p - Math.sin(p * Math.PI) * 86;
+            ctx.fillStyle = 'rgba(255, 246, 210, 0.35)';
+            ctx.beginPath();
+            ctx.arc(x - 6, y + 4, 12, 0, Math.PI * 2);
+            ctx.fill();
+            drawPokeball(ctx, x, y, 10, p * 9);
+          } else {
+            const wobbleAt = [650, 920, 1190];
+            let rot = 0;
+            for (let i = 0; i < ball.shakes; i += 1) {
+              const st0 = wobbleAt[i];
+              if (bt >= st0 && bt < st0 + 230) {
+                rot = Math.sin(((bt - st0) / 230) * Math.PI * 2) * 0.5;
+              }
+            }
+            if (!ball.success && bt > 1440) {
+              const p = clamp((bt - 1440) / 40, 0, 1);
+              ctx.fillStyle = `rgba(255, 246, 210, ${1 - p})`;
+              ctx.beginPath();
+              ctx.arc(335, 126, 18 + p * 26, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              drawPokeball(ctx, 335, 130, 11, rot);
+              if (ball.success && bt >= 1200) {
+                const sp = clamp((bt - 1200) / 280, 0, 1);
+                ctx.strokeStyle = `rgba(255, 228, 120, ${1 - sp})`;
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 8; i += 1) {
+                  const a = (i * Math.PI) / 4;
+                  const r0 = 20 + sp * 22;
+                  const r1 = r0 + 10 * (1 - sp * 0.4);
+                  ctx.beginPath();
+                  ctx.moveTo(335 + Math.cos(a) * r0, 130 + Math.sin(a) * r0);
+                  ctx.lineTo(335 + Math.cos(a) * r1, 130 + Math.sin(a) * r1);
+                  ctx.stroke();
+                }
+              }
+            }
+          }
+        }
+      }
+
+      raf = window.requestAnimationFrame(draw);
+    };
+    raf = window.requestAnimationFrame(draw);
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
+
+  /* ------------------------------ Render ----------------------------- */
+
+  const st = b();
+  const me = st.party[st.activeIndex];
+  const foe = st.opp[st.oppIndex];
+  const mySpecies = speciesOf(me);
+  const foeSpecies = speciesOf(foe);
+  const hpPct = clamp((me.hp / Math.max(1, me.maxHp)) * 100, 0, 100);
+  const expPct = clamp((me.exp / Math.max(1, expToNext(me.level))) * 100, 0, 100);
+  const hpClass = (pct: number) => (pct > 50 ? 'hp-green' : pct > 20 ? 'hp-yellow' : 'hp-red');
+  const foeHpPct = clamp((foe.hp / Math.max(1, foe.maxHp)) * 100, 0, 100);
+  const usable = usableMoves();
+  const curMove: MoveDef =
+    st.phase === 'fight'
+      ? usable.length > 0
+        ? MOVES[usable[clamp(focus.moves, 0, usable.length - 1)].inst.id]
+        : STRUGGLE
+      : STRUGGLE;
+  const bagItem = ITEMS[st.bagHover];
+  const curTactic = TACTICS[clamp(focus.tactic, 0, TACTICS.length - 1)];
+  const bond = bondOf(me);
+  const hangReady = bondCanHangOn(bond) && !st.hangOnUsed;
+  // Chips show only what is still active: Horn aim lasts the battle, the shield has turns, momentum lasts until the switch.
+  const tacticUsedLabel = st.tacticUsed === 'horn' ? 'HORN AIM' : st.switchMomentum ? 'MOMENTUM' : null;
+
+  const menuLabels: Array<{ label: string; sub?: string; disabled?: boolean }> = [
+    { label: 'FIGHT' },
+    { label: 'BAG' },
+    { label: 'PARTY' },
+    { label: 'TACTIC', sub: st.tacticUsed ? 'used' : 'field' },
+    { label: 'RUN' },
+  ];
+
+  return (
+    <div className="battle-view" aria-label="Battle screen">
+      <canvas ref={canvasRef} width={960} height={640} className="battle-canvas" aria-hidden="true" />
+      <div className="battle-ui">
+        {/* Enemy status plate */}
+        <div className="battle-plate enemy-plate">
+          <div className="plate-head">
+            <span className="plate-name">{foeSpecies.name}</span>
+            <span className="plate-level">Lv.{foe.level}</span>
+          </div>
+          <div className="plate-tags">
+            <span className="type-chip" style={{ background: elementColor(foeSpecies.element) }}>{foeSpecies.element}</span>
+            {foeSpecies.secondary && (
+              <span className="type-chip" style={{ background: elementColor(foeSpecies.secondary) }}>{foeSpecies.secondary}</span>
+            )}
+            {st.setup.kind === 'trainer' && (
+              <span className="foe-party-count">
+                {st.opp.map((c, i) => (
+                  <i key={i} className={i === st.oppIndex ? 'is-active' : c.hp > 0 ? 'is-alive' : 'is-fainted'} />
+                ))}
+              </span>
+            )}
+          </div>
+          <div className="hp-track" aria-label={`${foeSpecies.name} HP`}>
+            <div className={`hp-fill ${hpClass(foeHpPct)}`} style={{ width: `${foeHpPct}%` }} />
+          </div>
+        </div>
+
+        {/* Ally status plate */}
+        <div className="battle-plate ally-plate">
+          <div className="plate-head">
+            <span className="plate-name">{mySpecies.name}</span>
+            <span className="plate-level">Lv.{me.level}</span>
+          </div>
+          <div className="plate-tags">
+            <span className="type-chip" style={{ background: elementColor(mySpecies.element) }}>{mySpecies.element}</span>
+            {mySpecies.secondary && (
+              <span className="type-chip" style={{ background: elementColor(mySpecies.secondary) }}>{mySpecies.secondary}</span>
+            )}
+            <span className={`bond-chip ${hangReady ? 'is-clutch' : ''}`} title="Partner bond">♥ Bond {bond}</span>
+            {tacticUsedLabel && <span className="status-chip is-tactic">{tacticUsedLabel}</span>}
+            {st.counterTurnsLeft > 0 && <span className="status-chip is-tactic">SHIELD {st.counterTurnsLeft}</span>}
+            {st.switchMomentum && <span className="status-chip is-tactic">SWITCH +1</span>}
+            {me.hp <= 0 && <span className="status-chip">FAINTED</span>}
+          </div>
+          <div className="hp-track" aria-label={`${mySpecies.name} HP`}>
+            <div className={`hp-fill ${hpClass(hpPct)}`} style={{ width: `${hpPct}%` }} />
+          </div>
+          <div className="hp-numbers">
+            <span>HP</span>
+            <b>{me.hp}</b> / {me.maxHp}
+          </div>
+          <div className="exp-track" aria-label="Experience to next level">
+            <div className="exp-fill" style={{ width: `${expPct}%` }} />
+          </div>
+        </div>
+
+        {/* Bottom text box */}
+        {st.phase !== 'party' && (
+          <div className={`battle-box ${st.phase === 'menu' || st.phase === 'fight' || st.phase === 'bag' || st.phase === 'tactic' ? 'with-menu' : ''}`}>
+            {st.phase === 'menu' && (
+              <>
+                <div className="battle-prompt">{st.notice || st.message}</div>
+                <div className="action-grid five" role="group" aria-label="Battle actions">
+                  {menuLabels.map((m, i) => (
+                    <button
+                      key={m.label}
+                      type="button"
+                      className={`battle-btn action-btn ${focus.menu === i ? 'is-focus' : ''} ${m.disabled ? 'is-empty' : ''}`}
+                      onMouseEnter={() => setMenuFocus(i)}
+                      onClick={() => {
+                        audio.ui();
+                        activateMenu(i);
+                      }}
+                    >
+                      {m.label}
+                      {m.sub && <small className="action-sub">{m.sub}</small>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {st.phase === 'fight' && (
+              <>
+                <div className="move-grid" role="group" aria-label="Moves">
+                  {usable.length === 0 ? (
+                    <button
+                      type="button"
+                      className="battle-btn move-btn is-focus"
+                      onClick={() => void playerUseMove(-1)}
+                    >
+                      <span className="move-name">Struggle</span>
+                      <span className="move-pp">No PP left</span>
+                    </button>
+                  ) : (
+                    usable.map((u, i) => {
+                      const mv = MOVES[u.inst.id];
+                      return (
+                        <button
+                          key={u.inst.id}
+                          type="button"
+                          className={`battle-btn move-btn ${focus.moves === i ? 'is-focus' : ''} ${u.inst.pp <= 0 ? 'is-empty' : ''}`}
+                          onMouseEnter={() => setMoveFocus(i)}
+                          onClick={() => {
+                            audio.ui();
+                            void playerUseMove(u.index);
+                          }}
+                        >
+                          <span className="move-name">{mv.name}</span>
+                          <span className={`move-type-dot type-${mv.type.toLowerCase()}`} aria-hidden="true" />
+                          <span className="move-pp">PP {u.inst.pp}/{u.inst.maxPp}</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="battle-info">
+                  <div className="info-row">
+                    <span className="type-chip" style={{ background: elementColor(curMove.type) }}>{curMove.type}</span>
+                    <span className="info-stat">PWR {curMove.power > 0 ? curMove.power : '—'}</span>
+                    <span className="info-stat">ACC {curMove.accuracy}</span>
+                    {st.tacticUsed === 'horn' && curMove.type === 'Electric' && (
+                      <span className="info-stat info-tactic">HORN AIM +</span>
+                    )}
+                  </div>
+                  <p className="info-desc">{curMove.description}</p>
+                  <div className="info-hint">Z / Enter: choose · X / Esc: back</div>
+                </div>
+              </>
+            )}
+
+            {st.phase === 'bag' && (
+              <>
+                <div className="bag-list" role="group" aria-label="Bag">
+                  {ITEM_ORDER.map((id, i) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`battle-btn bag-btn ${focus.bag === i ? 'is-focus' : ''} ${st.bag[id] <= 0 ? 'is-empty' : ''}`}
+                      onMouseEnter={() => setBagFocus(i)}
+                      onClick={() => {
+                        if (st.bag[id] > 0) {
+                          setBagFocus(i);
+                          audio.ui();
+                          void useItem(id);
+                        }
+                      }}
+                    >
+                      <span>{ITEMS[id].name}</span>
+                      <b>×{st.bag[id]}</b>
+                    </button>
+                  ))}
+                </div>
+                <div className="battle-info">
+                  <div className="info-row">
+                    <span className="info-bag-title">{bagItem.name}</span>
+                  </div>
+                  <p className="info-desc">{st.notice || bagItem.description}</p>
+                  <div className="info-hint">Enter: use · X / Esc: back</div>
+                </div>
+              </>
+            )}
+
+            {st.phase === 'tactic' && (
+              <>
+                <div className="tactic-list" role="group" aria-label="Field Tactics">
+                  {TACTICS.map((t, i) => {
+                    const locked = t.unlockBadges > badgeCount;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={`battle-btn tactic-btn ${focus.tactic === i ? 'is-focus' : ''} ${locked ? 'is-empty' : ''}`}
+                        onMouseEnter={() => setTacticFocus(i)}
+                        onClick={() => {
+                          setTacticFocus(i);
+                          if (!locked) void pickTactic(t.id);
+                        }}
+                      >
+                        <span className="tactic-name">{t.name}</span>
+                        <span className="tactic-tag">{locked ? `LOCKED · ${t.hint}` : t.tag}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="battle-info">
+                  <div className="info-row">
+                    <span className="info-bag-title">{curTactic.name}</span>
+                    <span className={`info-stat ${curTactic.unlockBadges > badgeCount ? 'info-locked' : 'info-tactic'}`}>
+                      {curTactic.unlockBadges > badgeCount ? `LOCKED · ${curTactic.hint}` : 'READY'}
+                    </span>
+                  </div>
+                  <p className="info-desc">{st.notice || curTactic.description}</p>
+                  <div className="info-hint">One Field Tactic per battle · Enter: use · X / Esc: back</div>
+                </div>
+              </>
+            )}
+
+            {(st.phase === 'intro' || st.phase === 'busy' || st.phase === 'over') && (
+              <div className="battle-message">
+                <span>{st.message}</span>
+                <span className="battle-caret">▼</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Party overlay, used for switching and forced switches */}
+        {st.phase === 'party' && (
+          <div className="battle-party-panel" role="group" aria-label="Party">
+            <div className="party-panel-head">
+              <span>{st.message}</span>
+              {!st.forcedSwitch && (
+                <button type="button" className="mini-btn" onClick={backToMenu}>Back (X)</button>
+              )}
+            </div>
+            <div className="party-panel-grid">
+              {st.party.map((c, i) => {
+                const sp = speciesOf(c);
+                const pct = clamp((c.hp / Math.max(1, c.maxHp)) * 100, 0, 100);
+                return (
+                  <button
+                    key={c.uid}
+                    type="button"
+                    className={`party-card ${focus.party === i ? 'is-focus' : ''} ${c.hp <= 0 ? 'is-fainted' : ''} ${i === st.activeIndex ? 'is-active' : ''}`}
+                    onMouseEnter={() => setPartyFocus(i)}
+                    onClick={() => void switchTo(i)}
+                  >
+                    <PixelSprite speciesId={c.speciesId} size={42} />
+                    <span className="party-card-body">
+                      <span className="party-card-top">
+                        <b>{sp.name}</b>
+                        <em>Lv.{c.level}</em>
+                      </span>
+                      <span className="party-card-mid">
+                        <span className="type-chip" style={{ background: elementColor(sp.element) }}>{sp.element}</span>
+                        {i === st.activeIndex && <span className="active-chip">ON FIELD</span>}
+                        <span className="bond-chip">♥ {bondOf(c)}</span>
+                        {c.hp <= 0 && <span className="status-chip">FAINTED</span>}
+                      </span>
+                      <span className="hp-track small">
+                        <span className={`hp-fill ${hpClass(pct)}`} style={{ width: `${pct}%` }} />
+                      </span>
+                      <span className="party-card-hp">{c.hp} / {c.maxHp} HP</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="party-panel-hint">
+              Arrows / WASD: move · Z / Enter: choose{!st.forcedSwitch ? ' · X / Esc: back' : ''}
+              {st.switchMomentum ? ' · Fast-Switch Momentum ready: free switch + Speed!' : ''}
+            </div>
+          </div>
+        )}
+      </div>
+      {leaving && <div className="battle-fade" aria-hidden="true" />}
+    </div>
+  );
+}

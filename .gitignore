@@ -1,0 +1,13 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.local
+
+# Freebuff Desktop app data (chat threads, project id)
+.freebuff/
+threads/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

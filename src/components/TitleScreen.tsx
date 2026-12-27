@@ -1,0 +1,292 @@
+import { useEffect, useRef, useState } from 'react';
+import { SPECIES_LIST, elementColor } from '../game/data';
+import { drawTitleScene } from '../game/scenes';
+import type { AudioEngine } from '../game/audio';
+import type { SaveSlotInfo } from '../game/logic';
+import { PixelSprite } from './PixelSprite';
+import { OpeningScene } from './OpeningScene';
+
+interface Props {
+  audio: AudioEngine;
+  slots: SaveSlotInfo[];
+  latestSlot: number | null;
+  onContinue: (slot: number) => void;
+  onNewGame: (playerName: string, slot: number) => void;
+}
+
+type Stage = 'title' | 'opening' | 'setup';
+
+function slotSummary(info: SaveSlotInfo): string {
+  if (!info.run) return 'Empty slot';
+  const r = info.run;
+  return `${r.playerName} · ${r.party.length} Pokémon · ${r.badges?.length ?? 0}/8 badges${r.ended ? ' · Champion' : ''}`;
+}
+
+export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }: Props) {
+  const [stage, setStage] = useState<Stage>('title');
+  const [name, setName] = useState('Ash');
+  const [slot, setSlot] = useState(1);
+  const [overwriteArmed, setOverwriteArmed] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    // The opening covers the title art, so its animation loop rests during the opening.
+    if (stage === 'opening') return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let raf = 0;
+    let alive = true;
+    const draw = (t: number) => {
+      if (!alive) return;
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, 480, 320);
+      drawTitleScene(ctx, t / 1000);
+      raf = window.requestAnimationFrame(draw);
+    };
+    raf = window.requestAnimationFrame(draw);
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [stage]);
+
+  const startNew = () => {
+    audio.unlock();
+    audio.confirm();
+    setOverwriteArmed(false);
+    setStage('opening');
+  };
+
+  const finishOpening = () => {
+    setOverwriteArmed(false);
+    setStage('setup');
+  };
+
+  const continueSlot = (s: number) => {
+    audio.unlock();
+    audio.confirm();
+    onContinue(s);
+  };
+
+  const chosen = slots.find((s) => s.slot === slot);
+  const occupied = Boolean(chosen?.run);
+
+  const selectSlot = (s: number) => {
+    audio.unlock();
+    audio.ui();
+    setSlot(s);
+    setOverwriteArmed(false);
+  };
+
+  const begin = () => {
+    audio.unlock();
+    if (occupied && !overwriteArmed) {
+      audio.ui();
+      setOverwriteArmed(true);
+      return;
+    }
+    audio.confirm();
+    onNewGame(name.trim().slice(0, 12) || 'Ash', slot);
+  };
+
+  return (
+    <div className="title-screen">
+      <canvas ref={canvasRef} width={960} height={640} className="title-canvas" aria-hidden="true" />
+      <div className="title-shade" aria-hidden="true" />
+
+      {stage === 'title' && (
+        <div className="title-content">
+          <div className="title-emblem" aria-hidden="true">
+            <span className="emblem-sun" />
+            <span className="emblem-ray r1" />
+            <span className="emblem-ray r2" />
+            <span className="emblem-ray r3" />
+            <span className="emblem-ray r4" />
+          </div>
+          <p className="title-kicker">A GEN-3 KANTO CHRONICLE</p>
+          <h1 className="game-logo">
+            <span className="logo-top">POKÉMON</span>
+            <span className="logo-bottom">ASH'S KANTO CHRONICLE</span>
+          </h1>
+          <p className="title-tagline">A stubborn Pikachu. Eight Gyms. One bond that bends the rules of battle.</p>
+
+          <nav className="title-menu" aria-label="Main menu">
+            <button type="button" className="title-btn primary" onClick={startNew}>
+              <span className="btn-spark">▶</span> New Journey
+            </button>
+            {latestSlot !== null && (
+              <button type="button" className="title-btn" onClick={() => continueSlot(latestSlot)}>
+                <span className="btn-spark">◆</span> Continue · Slot {latestSlot}
+                <small>{slotSummary(slots.find((s) => s.slot === latestSlot) ?? { slot: latestSlot, run: null })}</small>
+              </button>
+            )}
+            {slots.filter((s) => s.run && s.slot !== latestSlot).map((s) => (
+              <button key={s.slot} type="button" className="title-btn" onClick={() => continueSlot(s.slot)}>
+                <span className="btn-spark">◆</span> Continue · Slot {s.slot}
+                <small>{slotSummary(s)}</small>
+              </button>
+            ))}
+            <button type="button" className="title-btn ghost" onClick={() => { audio.unlock(); audio.ui(); setShowHelp((v) => !v); }}>
+              <span className="btn-spark">?</span> How to Play
+            </button>
+          </nav>
+
+          <p className="title-note">Three save slots. The game saves when you enter a new area, heal, shop or finish a battle.</p>
+
+          <div className="title-badges">
+            <span>{SPECIES_LIST.length} Pokémon</span>
+            <span>16 Kanto maps</span>
+            <span>8 Gym badges</span>
+            <span>3 save slots</span>
+          </div>
+        </div>
+      )}
+
+      {stage === 'opening' && <OpeningScene audio={audio} onFinish={finishOpening} />}
+
+      {stage === 'setup' && (
+        <div className="setup-layer">
+          <div className="setup-panel">
+            <div className="setup-head">
+              <div>
+                <p className="intro-kicker">TRAINER SETUP</p>
+                <h2>Begin your Kanto journey</h2>
+              </div>
+              <label className="name-field">
+                <span>Trainer name</span>
+                <input
+                  value={name}
+                  maxLength={12}
+                  onChange={(e) => setName(e.target.value)}
+                  aria-label="Trainer name"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+            <p className="setup-sub">
+              Every slot starts the same way: you wake up late with a stubborn Pikachu at Lv. 7 and Bond {40}. Gary takes the lab partner
+              that counters your bonus pick from Oak's Lab.
+            </p>
+
+            <div className="slot-grid" role="group" aria-label="Save slots">
+              {slots.map((s) => {
+                const sel = slot === s.slot;
+                return (
+                  <button
+                    key={s.slot}
+                    type="button"
+                    className={`slot-card ${sel ? 'is-chosen' : ''} ${s.run ? 'is-used' : ''}`}
+                    onClick={() => selectSlot(s.slot)}
+                    aria-pressed={sel}
+                  >
+                    <span className="slot-num">SLOT {s.slot}</span>
+                    {s.run ? (
+                      <>
+                        <b>{s.run.playerName}</b>
+                        <span className="slot-line">{s.run.party.length} Pokémon · {s.run.badges?.length ?? 0}/8 badges</span>
+                        <span className="slot-line">{s.run.mapId ? 'Journey in progress' : ''}{s.run.ended ? ' · Champion' : ''}</span>
+                        <span className="slot-warn">Has a save</span>
+                      </>
+                    ) : (
+                      <>
+                        <b>Empty</b>
+                        <span className="slot-line">Start a new journey here.</span>
+                        <span className="slot-free">Ready</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {occupied && (
+              <p className="setup-warning" role="status">
+                {overwriteArmed
+                  ? `Slot ${slot} will be replaced when you press Confirm. Click again to start.`
+                  : `Slot ${slot} already holds a saved journey. Starting here replaces it.`}
+              </p>
+            )}
+
+            <div className="setup-foot">
+              <button
+                type="button"
+                className="title-btn ghost small"
+                onClick={() => { audio.cancel(); setStage('title'); }}
+              >
+                ◀ Back
+              </button>
+              <div className="setup-preview">
+                <PixelSprite speciesId="pikachu" size={54} />
+                <div>
+                  <b>Partner: Pikachu</b>
+                  <span>Lv. 7 · Electric · Bond 40 · 5 Poké Balls · 3 Potions · 750 coins</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`title-btn small ${occupied && overwriteArmed ? 'is-danger' : 'primary'}`}
+                onClick={begin}
+              >
+                {occupied ? (overwriteArmed ? `Confirm: replace Slot ${slot} ▶` : `Replace Slot ${slot}`) : `Start in Slot ${slot} ▶`}
+              </button>
+            </div>
+            <p className="setup-note">Only one partner is chosen for you: Pikachu. Bulbasaur, Charmander and Squirtle wait at Oak's Lab after the Boulder Badge.</p>
+          </div>
+        </div>
+      )}
+
+      {showHelp && (
+        <div className="help-layer" role="dialog" aria-label="How to play">
+          <div className="help-card">
+            <div className="help-head">
+              <h2>How to Play</h2>
+              <button type="button" className="mini-btn" onClick={() => { audio.ui(); setShowHelp(false); }}>Close ✕</button>
+            </div>
+            <div className="help-grid">
+              <section>
+                <h3>Explore</h3>
+                <ul>
+                  <li><kbd>W A S D</kbd> or <kbd>Arrows</kbd> move one tile</li>
+                  <li>Hold <kbd>Shift</kbd> to run</li>
+                  <li><kbd>Z</kbd> / <kbd>Enter</kbd> / <kbd>Space</kbd> talk, read, confirm</li>
+                  <li><kbd>X</kbd> / <kbd>Esc</kbd> open the Trainer Menu or go back</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Battle</h3>
+                <ul>
+                  <li>Weaken wild Pokémon, then throw a <b>Poké Ball</b></li>
+                  <li>Pick <b>TACTIC</b> in battle to use one Field Tactic per match</li>
+                  <li><b>Aim for the Horn</b>: Electric moves hit Rock and Ground Pokémon hard</li>
+                  <li><b>Counter Shield</b> and <b>Fast-Switch Momentum</b> unlock with more badges</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Partner Bond</h3>
+                <ul>
+                  <li>Pikachu gains Bond in battles, at Pokémon Centers and for Gym and Rival wins</li>
+                  <li>Bond 40+: higher critical-hit chance</li>
+                  <li>Bond 60+: a chance to dodge</li>
+                  <li>Bond 80+: hang on at 1 HP once per battle</li>
+                </ul>
+              </section>
+              <section>
+                <h3>Journey Beats</h3>
+                <ul>
+                  <li>Episodes guide you from Pallet Town to the Indigo Plateau</li>
+                  <li>Beat a Gym to earn a badge and unlock its Replay Gym rematch</li>
+                  <li>Unlock caps and jackets for your Trainer Card</li>
+                  <li>Use three save slots to try new teams and anime lines</li>
+                </ul>
+              </section>
+            </div>
+            <p className="help-touch">On a phone or tablet, use the on-screen D-pad and the A / B buttons below the game screen.</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

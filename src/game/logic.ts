@@ -1,0 +1,356 @@
+import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, MOVES, SPECIES, TYPE_CHART } from './data';
+import {
+  SAVE_KEY_PREFIX,
+  SAVE_SLOT_COUNT,
+  SAVE_VERSION,
+  type Bag,
+  type Creature,
+  type Element,
+  type GameRun,
+  type MoveInstance,
+  type SpeciesDef,
+  type StatSpread,
+} from './types';
+
+let uidCounter = 0;
+export function newUid(): string {
+  uidCounter += 1;
+  return `c${Date.now().toString(36)}${uidCounter}${Math.floor(Math.random() * 9999).toString(36)}`;
+}
+
+export const maxPartySize = 6;
+
+export function expToNext(level: number): number {
+  return Math.floor(8 + level * level * 2.5);
+}
+
+export const ZERO_STATS: StatSpread = { hp: 0, atk: 0, def: 0, spd: 0 };
+
+/** Hidden potential: 0-31 in each stat, fixed when a Pokémon is created. */
+export function rollIvs(): StatSpread {
+  const r = () => Math.floor(Math.random() * 32);
+  return { hp: r(), atk: r(), def: r(), spd: r() };
+}
+
+/** Fills in IV/EV spreads for Pokémon from older saves. */
+export function ensureStatSpreads(c: Creature): void {
+  if (!c.ivs) c.ivs = { ...ZERO_STATS };
+  if (!c.evs) c.evs = { ...ZERO_STATS };
+}
+
+export function calcStats(
+  species: SpeciesDef,
+  level: number,
+  ivs?: StatSpread,
+  evs?: StatSpread,
+): { maxHp: number; atk: number; def: number; spd: number } {
+  const b = species.base;
+  const iv = ivs ?? ZERO_STATS;
+  const ev = evs ?? ZERO_STATS;
+  const part = (base: number, key: keyof StatSpread): number =>
+    Math.floor(((base * 2 + iv[key] + Math.floor(ev[key] / 4)) * level) / 100);
+  return {
+    maxHp: part(b.hp, 'hp') + level + 10,
+    atk: part(b.atk, 'atk') + 5,
+    def: part(b.def, 'def') + 5,
+    spd: part(b.spd, 'spd') + 5,
+  };
+}
+
+/** Winning a battle trains the party: each healthy Pokémon gains 2 EVs in the foe's best stat. */
+export function awardEvs(party: Creature[], foe: SpeciesDef): void {
+  const key: keyof StatSpread =
+    foe.base.atk >= foe.base.def && foe.base.atk >= foe.base.spd ? 'atk' : foe.base.def >= foe.base.spd ? 'def' : 'spd';
+  for (const c of party) {
+    if (c.hp <= 0) continue;
+    ensureStatSpreads(c);
+    c.evs![key] = Math.min(252, c.evs![key] + 2);
+    const stats = calcStats(speciesOf(c), c.level, c.ivs, c.evs);
+    const hpGain = Math.max(0, stats.maxHp - c.maxHp);
+    c.maxHp = stats.maxHp;
+    c.hp = Math.min(c.maxHp, c.hp + hpGain);
+    c.atk = stats.atk;
+    c.def = stats.def;
+    c.spd = stats.spd;
+  }
+}
+
+export function movesForLevel(speciesId: string, level: number): MoveInstance[] {
+  const species = SPECIES[speciesId];
+  const learned = species.learnset.filter((l) => l.level <= level).map((l) => l.move);
+  const unique = Array.from(new Set(learned)).slice(-4);
+  return unique.map((id) => ({ id, pp: MOVES[id].pp, maxPp: MOVES[id].pp }));
+}
+
+export function createCreature(
+  speciesId: string,
+  level: number,
+  opts: { uid?: string; bond?: number } = {},
+): Creature {
+  const species = SPECIES[speciesId];
+  const ivs = rollIvs();
+  const evs = { ...ZERO_STATS };
+  const stats = calcStats(species, level, ivs, evs);
+  return {
+    uid: opts.uid ?? newUid(),
+    speciesId,
+    level,
+    exp: 0,
+    hp: stats.maxHp,
+    ...stats,
+    moves: movesForLevel(speciesId, level),
+    ivs,
+    evs,
+    bond: Math.max(0, Math.min(BOND_MAX, opts.bond ?? BOND_START)),
+  };
+}
+
+export function cloneCreature(c: Creature): Creature {
+  return { ...c, moves: c.moves.map((m) => ({ ...m })) };
+}
+
+export function cloneBag(bag: Bag): Bag {
+  return { ...bag };
+}
+
+export function speciesOf(c: Creature): SpeciesDef {
+  return SPECIES[c.speciesId] ?? SPECIES.pikachu;
+}
+
+export function effectiveness(attack: Element, defender: Element): number {
+  return TYPE_CHART[attack]?.[defender] ?? 1;
+}
+
+export function typeMultiplier(attack: Element, defender: SpeciesDef): number {
+  const first = effectiveness(attack, defender.element);
+  const second = defender.secondary ? effectiveness(attack, defender.secondary) : 1;
+  return first * second;
+}
+
+/* ------------------------------ BOND ------------------------------ */
+
+export const BOND_HEAL_GAIN = 5;
+
+export function bondOf(c: Creature): number {
+  if (typeof c.bond !== 'number') return BOND_START;
+  return Math.max(0, Math.min(BOND_MAX, Math.round(c.bond)));
+}
+
+export function addBond(c: Creature, amount: number): number {
+  const before = bondOf(c);
+  c.bond = Math.max(0, Math.min(BOND_MAX, before + amount));
+  return c.bond - before;
+}
+
+export interface BondTier {
+  label: string;
+  min: number;
+  perks: string[];
+}
+
+export function bondTier(bond: number): BondTier {
+  if (bond >= BOND_HANG_ON) return { label: 'Soulbound', min: BOND_HANG_ON, perks: ['Crit boost', 'Dodge boost', 'Hang on at 1 HP'] };
+  if (bond >= BOND_EVADE) return { label: 'In Sync', min: BOND_EVADE, perks: ['Crit boost', 'Dodge boost'] };
+  if (bond >= BOND_CRIT) return { label: 'Warming Up', min: BOND_CRIT, perks: ['Crit boost'] };
+  return { label: 'New Partner', min: 0, perks: ['Grow bond in battle'] };
+}
+
+/** Extra critical-hit chance from bond (0.1% per bond point above 30, at bond 40+). */
+export function bondCritBonus(bond: number): number {
+  return bond >= BOND_CRIT ? (bond - 30) * 0.001 : 0;
+}
+
+/** Chance to dodge a foe move (0.3% per bond point above 50, at bond 60+). */
+export function bondEvadeBonus(bond: number): number {
+  return bond >= BOND_EVADE ? (bond - 50) * 0.003 : 0;
+}
+
+/** A partner at bond 80+ can hang on at 1 HP once per battle. */
+export function bondCanHangOn(bond: number): boolean {
+  return bond >= BOND_HANG_ON;
+}
+
+/* ------------------------------ HEALING ------------------------------ */
+
+export function healCreature(c: Creature, amount: number): number {
+  const before = c.hp;
+  c.hp = Math.min(c.maxHp, c.hp + amount);
+  return c.hp - before;
+}
+
+/** Full heal at a Pokémon Center: HP, PP and a bond boost for the whole party. */
+export function healParty(party: Creature[], bondGain = 0): void {
+  for (const c of party) {
+    c.hp = c.maxHp;
+    for (const m of c.moves) m.pp = m.maxPp;
+    if (bondGain > 0) addBond(c, bondGain);
+  }
+}
+
+export function partyHasAlive(party: Creature[]): boolean {
+  return party.some((c) => c.hp > 0);
+}
+
+export function firstAliveIndex(party: Creature[]): number {
+  const i = party.findIndex((c) => c.hp > 0);
+  return i >= 0 ? i : 0;
+}
+
+/**
+ * Adds exp to one creature. Returns a list of short messages for the battle log.
+ */
+export function awardExp(c: Creature, amount: number): string[] {
+  const messages: string[] = [];
+  const name = speciesOf(c).name;
+  c.exp += amount;
+  messages.push(`${name} gained ${amount} EXP.`);
+  let safety = 0;
+  while (c.exp >= expToNext(c.level) && c.level < 60 && safety < 12) {
+    safety += 1;
+    c.exp -= expToNext(c.level);
+    c.level += 1;
+    const species = speciesOf(c);
+    const stats = calcStats(species, c.level, c.ivs, c.evs);
+    const hpGain = stats.maxHp - c.maxHp;
+    c.maxHp = stats.maxHp;
+    c.hp = Math.min(c.maxHp, c.hp + hpGain);
+    c.atk = stats.atk;
+    c.def = stats.def;
+    c.spd = stats.spd;
+    messages.push(`${name} grew to Lv. ${c.level}!`);
+    const newMoves = species.learnset.filter((l) => l.level === c.level);
+    for (const entry of newMoves) {
+      if (c.moves.some((m) => m.id === entry.move)) continue;
+      const move = MOVES[entry.move];
+      if (c.moves.length < 4) {
+        c.moves.push({ id: entry.move, pp: move.pp, maxPp: move.pp });
+        messages.push(`${name} learned ${move.name}!`);
+      } else {
+        const forgotten = c.moves.shift();
+        if (forgotten) {
+          c.moves.push({ id: entry.move, pp: move.pp, maxPp: move.pp });
+          messages.push(`${name} forgot ${MOVES[forgotten.id].name} and learned ${move.name}!`);
+        }
+      }
+    }
+  }
+  return messages;
+}
+
+/**
+ * Evolves a creature if it has reached its evolution level. Returns a message or null.
+ */
+export function checkEvolution(c: Creature): string | null {
+  const species = speciesOf(c);
+  if (!species.evolvesTo || !species.evolveLevel) return null;
+  if (c.level < species.evolveLevel) return null;
+  const next = SPECIES[species.evolvesTo];
+  if (!next) return null;
+  const oldName = species.name;
+  const oldMax = c.maxHp;
+  c.speciesId = next.id;
+  const stats = calcStats(next, c.level, c.ivs, c.evs);
+  c.maxHp = stats.maxHp;
+  c.hp = Math.min(c.maxHp, c.hp + Math.max(0, stats.maxHp - oldMax));
+  c.atk = stats.atk;
+  c.def = stats.def;
+  c.spd = stats.spd;
+  // Make sure the new form's natural moves are available, up to four.
+  for (const entry of next.learnset) {
+    if (entry.level > c.level) continue;
+    if (c.moves.some((m) => m.id === entry.move)) continue;
+    if (c.moves.length < 4) {
+      const move = MOVES[entry.move];
+      c.moves.push({ id: entry.move, pp: move.pp, maxPp: move.pp });
+    }
+  }
+  return `${oldName} evolved into ${next.name}!`;
+}
+
+/* ------------------------------ SAVE SLOTS ------------------------------ */
+
+function slotKey(slot: number): string {
+  return `${SAVE_KEY_PREFIX}${slot}`;
+}
+
+function repairRun(parsed: GameRun, slot: number): GameRun | null {
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.party) || !parsed.party.length) return null;
+  const run = parsed;
+  run.version = SAVE_VERSION;
+  run.slot = typeof run.slot === 'number' && run.slot >= 1 && run.slot <= SAVE_SLOT_COUNT ? run.slot : slot;
+  run.box = run.box ?? [];
+  run.bag = { orb: 0, potion: 0, superpotion: 0, revive: 0, ...(run.bag as Partial<GameRun['bag']> | undefined) };
+  run.flags = run.flags ?? {};
+  run.seen = run.seen ?? [];
+  run.caught = run.caught ?? [];
+  run.badges = run.badges ?? [];
+  run.episodes = run.episodes ?? [];
+  run.cosmetics = run.cosmetics ?? ['cap_kanto', 'jacket_kanto'];
+  if (!run.cosmetics.includes('cap_kanto')) run.cosmetics.push('cap_kanto');
+  if (!run.cosmetics.includes('jacket_kanto')) run.cosmetics.push('jacket_kanto');
+  run.equipped = { cap: run.equipped?.cap || 'cap_kanto', jacket: run.equipped?.jacket || 'jacket_kanto' };
+  for (const c of [...run.party, ...run.box]) {
+    ensureStatSpreads(c);
+    if (typeof c.bond !== 'number') c.bond = run.partnerUid && c.uid === run.partnerUid ? 40 : BOND_START;
+  }
+  run.wins = run.wins ?? 0;
+  run.turns = run.turns ?? 0;
+  run.coins = run.coins ?? 0;
+  run.playSeconds = run.playSeconds ?? 0;
+  run.rivalName = run.rivalName ?? 'Gary';
+  run.starterId = run.starterId ?? run.party[0]?.speciesId ?? 'pikachu';
+  run.restMap = run.restMap ?? run.mapId ?? 'pallet';
+  return run;
+}
+
+export function loadRun(slot = 1): GameRun | null {
+  try {
+    const raw = localStorage.getItem(slotKey(slot));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as GameRun;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.party) || !parsed.party.length) return null;
+    return repairRun(parsed, slot);
+  } catch {
+    return null;
+  }
+}
+
+export function saveRun(run: GameRun): void {
+  try {
+    localStorage.setItem(slotKey(run.slot || 1), JSON.stringify(run));
+  } catch {
+    // The game still works when storage is blocked; progress just won't persist.
+  }
+}
+
+export function clearSavedRun(slot = 1): void {
+  try {
+    localStorage.removeItem(slotKey(slot));
+  } catch {
+    // ignore
+  }
+}
+
+export interface SaveSlotInfo {
+  slot: number;
+  run: GameRun | null;
+}
+
+/** Lists the three save slots with their saved runs (or null for an empty slot). */
+export function listSaveSlots(): SaveSlotInfo[] {
+  const slots: SaveSlotInfo[] = [];
+  for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot += 1) {
+    slots.push({ slot, run: loadRun(slot) });
+  }
+  return slots;
+}
+
+/** Returns the most recently started occupied slot, or null. */
+export function latestSaveSlot(): SaveSlotInfo | null {
+  let best: SaveSlotInfo | null = null;
+  for (const s of listSaveSlots()) {
+    if (!s.run) continue;
+    if (!best || !best.run || (s.run.startedAt ?? 0) > (best.run.startedAt ?? 0)) best = s;
+  }
+  return best;
+}

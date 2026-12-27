@@ -1,0 +1,321 @@
+export type Element =
+  | 'Normal'
+  | 'Fire'
+  | 'Water'
+  | 'Electric'
+  | 'Grass'
+  | 'Flying'
+  | 'Bug'
+  | 'Poison'
+  | 'Rock'
+  | 'Ground'
+  | 'Psychic'
+  | 'Ghost'
+  | 'Fighting'
+  | 'Dragon';
+
+export type Dir = 'up' | 'down' | 'left' | 'right';
+
+export type ItemId = 'orb' | 'potion' | 'superpotion' | 'revive';
+
+export type Bag = Record<ItemId, number>;
+
+export interface MoveEffect {
+  kind: 'atk' | 'def' | 'spd' | 'heal' | 'drain';
+  target: 'self' | 'foe';
+  stages?: number;
+  amount?: number;
+}
+
+export interface MoveDef {
+  id: string;
+  name: string;
+  type: Element;
+  power: number;
+  accuracy: number;
+  pp: number;
+  priority?: number;
+  description: string;
+  effect?: MoveEffect;
+}
+
+export interface LearnEntry {
+  level: number;
+  move: string;
+}
+
+export interface SpeciesDef {
+  id: string;
+  dex: number;
+  name: string;
+  element: Element;
+  secondary?: Element;
+  height: string;
+  weight: string;
+  base: { hp: number; atk: number; def: number; spd: number };
+  catchRate: number;
+  expYield: number;
+  evolvesTo?: string;
+  evolveLevel?: number;
+  learnset: LearnEntry[];
+  description: string;
+  flavor: string;
+  cry: [number, number];
+}
+
+export interface MoveInstance {
+  id: string;
+  pp: number;
+  maxPp: number;
+}
+
+export interface StatSpread {
+  hp: number;
+  atk: number;
+  def: number;
+  spd: number;
+}
+
+export interface Stages {
+  atk: number;
+  def: number;
+  spd: number;
+}
+
+export interface Creature {
+  uid: string;
+  speciesId: string;
+  level: number;
+  exp: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  spd: number;
+  moves: MoveInstance[];
+  /** Hidden potential, 0-31 per stat (fixed when the Pokémon is created). */
+  ivs?: StatSpread;
+  /** Training values, 0-252 per stat (raised by winning battles). */
+  evs?: StatSpread;
+  /** Partner bond, 0-100. Grows through battles, Gym wins, and healing. */
+  bond?: number;
+}
+
+export interface EquippedGear {
+  cap: string;
+  jacket: string;
+}
+
+export type TacticId = 'horn' | 'counter' | 'switch';
+
+export interface SignaturePhase {
+  name: string;
+  /** Triggers once when the leader's ace (last Pokémon on their team) drops to this HP fraction or below. */
+  atHpPct: number;
+  quote: string;
+  foeBoosts?: Partial<Stages>;
+  playerDrops?: Partial<Stages>;
+  healPct?: number;
+}
+
+export interface GameRun {
+  version: number;
+  /** Save slot number, 1-3. */
+  slot: number;
+  playerName: string;
+  rivalName: string;
+  starterId: string;
+  /** UID of the partner Pikachu that chose the player. */
+  partnerUid?: string;
+  /** Lab partner picked from Oak's bonus (optional). */
+  labStarterId?: string;
+  mapId: string;
+  x: number;
+  y: number;
+  dir: Dir;
+  party: Creature[];
+  box: Creature[];
+  bag: Bag;
+  coins: number;
+  flags: Record<string, boolean>;
+  seen: string[];
+  caught: string[];
+  /** Gym leader ids whose badge the player has earned. */
+  badges: string[];
+  /** Completed episode ids. */
+  episodes: string[];
+  /** Unlocked Trainer Card gear ids. */
+  cosmetics: string[];
+  equipped: EquippedGear;
+  restMap: string;
+  restX?: number;
+  restY?: number;
+  playSeconds: number;
+  wins: number;
+  turns: number;
+  startedAt: number;
+  ended?: boolean;
+}
+
+export interface MapExit {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  to: string;
+  tx: number;
+  ty: number;
+  tdir: Dir;
+}
+
+export type BuildingStyle = 'house' | 'lab' | 'rest' | 'shop' | 'elder' | 'spire' | 'gym' | 'ship';
+
+export interface BuildingDef {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  style: BuildingStyle;
+  door: { x: number; y: number };
+  doorAction: string;
+  label?: string;
+}
+
+export interface NpcDef {
+  id: string;
+  x: number;
+  y: number;
+  dir: Dir;
+  look: string;
+  name: string;
+  lines: string[];
+  flag?: string;
+  /** Gym leader id, trainer id, 'oak', or a flavor role. */
+  role?: string;
+  hideFlag?: string;
+  wander?: boolean;
+  /** Trainer line of sight: how many tiles in front this NPC can spot the player. */
+  sight?: number;
+  /** Script pointer: id of the script that runs when the player talks to this NPC. */
+  script?: string;
+}
+
+export interface TriggerDef {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Once this flag is set, the hidden trigger never fires again. */
+  flag: string;
+  /** Script pointer: id of the script that runs when the player steps on the trigger. */
+  script: string;
+}
+
+export interface SignDef {
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface PickupDef {
+  id: string;
+  x: number;
+  y: number;
+  item: ItemId | 'coins';
+  amount: number;
+  flag: string;
+  label: string;
+}
+
+export type SecondaryTilesetId = 'meadow' | 'trail' | 'water' | 'metro' | 'royal';
+
+export interface WorldMap {
+  id: string;
+  name: string;
+  sub: string;
+  music: 'town' | 'route' | 'city';
+  /** Every map is drawn with two tilesets: the shared primary tileset and its own secondary tileset. */
+  tilesets: { primary: 'shared'; secondary: SecondaryTilesetId };
+  rows: string[];
+  buildings: BuildingDef[];
+  npcs: NpcDef[];
+  signs: SignDef[];
+  pickups: PickupDef[];
+  exits: MapExit[];
+  /** Hidden trigger tiles: stepping on them runs a script once. */
+  triggers?: TriggerDef[];
+  encounters?: { species: string; min: number; max: number; weight: number }[];
+  encounterRate?: number;
+  battleBg: 'field' | 'town' | 'city';
+  healMap?: boolean;
+}
+
+export interface BattleSetup {
+  kind: 'wild' | 'trainer';
+  title: string;
+  subtitle: string;
+  opponentName: string;
+  opponentParty: Creature[];
+  intro: string;
+  winText: string;
+  loseText: string;
+  reward: number;
+  canRun: boolean;
+  background: 'field' | 'town' | 'city';
+  trainerId?: string;
+  /** Gym battle: bond grows faster and the leader has a signature phase. */
+  isGym?: boolean;
+  /** Rival battle: bond grows faster. */
+  isRival?: boolean;
+  /** Pokémon League battle: bond grows even faster. */
+  isLeague?: boolean;
+  /** A gym rematch from the Trainer Card: no badge or story change. */
+  rematch?: boolean;
+  signature?: SignaturePhase;
+}
+
+export interface TacticDef {
+  id: TacticId;
+  name: string;
+  tag: string;
+  description: string;
+  unlockBadges: number;
+  hint: string;
+}
+
+export interface EpisodeDef {
+  id: string;
+  number: number;
+  title: string;
+  goal: string;
+  flag: string;
+  optional?: boolean;
+}
+
+export interface CosmeticDef {
+  id: string;
+  name: string;
+  kind: 'cap' | 'jacket';
+  description: string;
+  unlock: string;
+}
+
+export interface BattleOutcome {
+  result: 'win' | 'lose' | 'run' | 'caught';
+  party: Creature[];
+  box: Creature[];
+  bag: Bag;
+  coins: number;
+  seen: string[];
+  caught: string[];
+  caughtSpecies?: string;
+  turns: number;
+  defeatReward: number;
+}
+
+export const SAVE_VERSION = 2;
+export const SAVE_SLOT_COUNT = 3;
+export const SAVE_KEY_PREFIX = 'ash-kanto-chronicle-save-v2-slot-';
+export const MUTE_KEY = 'ash-kanto-chronicle-muted-v1';
