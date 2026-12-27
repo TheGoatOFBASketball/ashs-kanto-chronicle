@@ -60,6 +60,8 @@ interface PlayerState {
   elapsed: number;
   duration: number;
   jumping: boolean;
+  /** True while the current step is a FireRed run step (hold B). */
+  running: boolean;
 }
 
 interface NpcMove {
@@ -121,6 +123,9 @@ const KEY_DIRS: Record<string, Dir> = {
   d: 'right',
 };
 
+/** FireRed tap-to-turn: a direction must be held this long before the player takes a step. */
+const TURN_HOLD_MS = 85;
+
 const deepClone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -142,7 +147,7 @@ function playerLook(run: GameRun): string {
 }
 
 function makePlayer(map: WorldMap, x: number, y: number, dir: Dir): PlayerState {
-  return { x, y, px: x, py: y, dir, moving: false, fromX: x, fromY: y, toX: x, toY: y, elapsed: 0, duration: 150, jumping: false };
+  return { x, y, px: x, py: y, dir, moving: false, fromX: x, fromY: y, toX: x, toY: y, elapsed: 0, duration: 150, jumping: false, running: false };
 }
 
 function cameraTarget(map: WorldMap, tx: number, ty: number): { x: number; y: number } {
@@ -206,6 +211,7 @@ export function Adventure(props: Props) {
   const dialogDoneRef = useRef<(() => void) | null>(null);
   const pressedRef = useRef<Set<string>>(new Set());
   const dirStackRef = useRef<DirEntry[]>([]);
+  const turnRef = useRef<{ dir: Dir; since: number } | null>(null);
   const npcFacingRef = useRef<Record<string, Dir>>({});
   const npcPosRef = useRef<Record<string, { x: number; y: number }>>({});
   const npcMoveRef = useRef<Record<string, NpcMove>>({});
@@ -264,7 +270,10 @@ export function Adventure(props: Props) {
 
   function clearDirs() {
     dirStackRef.current = [];
+    turnRef.current = null;
     pressedRef.current.delete('shift');
+    pressedRef.current.delete('b');
+    pressedRef.current.delete('touchrun');
   }
 
   function showToast(title: string, sub: string, kind: 'place' | 'event' = 'event') {
@@ -1116,6 +1125,12 @@ export function Adventure(props: Props) {
 
   /* ----------------------------- Main loop ---------------------------- */
 
+  /** FireRed run: hold B (or Shift) on the keyboard, or the touch RUN button, while moving. */
+  const isRunning = (src: string): boolean => {
+    if (src.startsWith('k:')) return pressedRef.current.has('shift') || pressedRef.current.has('b');
+    return pressedRef.current.has('touchrun');
+  };
+
   function update(dt: number) {
     if (modeRef.current !== 'walk' || scriptBusyRef.current || scriptLockRef.current) return;
     const p = getPlayer();
@@ -1129,6 +1144,7 @@ export function Adventure(props: Props) {
       if (t >= 1) {
         p.moving = false;
         p.jumping = false;
+        p.running = false;
         p.x = p.toX;
         p.y = p.toY;
         p.px = p.x;
@@ -1139,9 +1155,24 @@ export function Adventure(props: Props) {
     }
 
     const held = dirStackRef.current;
-    const dir = held.length ? held[held.length - 1].dir : null;
-    if (!dir) return;
-    if (p.dir !== dir) p.dir = dir;
+    const top = held.length ? held[held.length - 1] : null;
+    if (!top) {
+      turnRef.current = null;
+      return;
+    }
+    const dir = top.dir;
+    if (p.dir !== dir) {
+      // FireRed controls: a quick tap of a direction turns in place. Hold it down to walk.
+      p.dir = dir;
+      turnRef.current = { dir, since: performance.now() };
+      return;
+    }
+    const turn = turnRef.current;
+    if (turn && turn.dir === dir) {
+      if (performance.now() - turn.since < TURN_HOLD_MS) return;
+      turnRef.current = null;
+    }
+    const running = isRunning(top.src);
     const [dx, dy] = DIRS[dir];
     const nx = p.x + dx;
     const ny = p.y + dy;
@@ -1151,15 +1182,16 @@ export function Adventure(props: Props) {
       const landX = nx;
       const landY = ny + 1;
       if (!blockedAt(landX, landY)) {
-        const running = pressedRef.current.has('shift') && held[held.length - 1].src.startsWith('k:');
+        audio.jump();
         p.fromX = p.x;
         p.fromY = p.y;
         p.toX = landX;
         p.toY = landY;
         p.moving = true;
         p.jumping = true;
+        p.running = running;
         p.elapsed = 0;
-        p.duration = running ? 240 : 300;
+        p.duration = running ? 230 : 300;
         return;
       }
     }
@@ -1171,13 +1203,12 @@ export function Adventure(props: Props) {
       }
       return;
     }
-    // Running is only active for keyboard input, so a held touch button never runs.
-    const running = pressedRef.current.has('shift') && held[held.length - 1].src.startsWith('k:');
     p.fromX = p.x;
     p.fromY = p.y;
     p.toX = nx;
     p.toY = ny;
     p.moving = true;
+    p.running = running;
     p.elapsed = 0;
     p.duration = running ? 92 : 150;
   }
@@ -1215,7 +1246,9 @@ export function Adventure(props: Props) {
       });
     }
     const moving = p.moving;
-    const frame = moving ? (Math.floor(p.elapsed / 70) % 2 === 0 ? 1 : 2) : 0;
+    // Running legs cycle faster than walking legs.
+    const frameRate = p.running ? 46 : 70;
+    const frame = moving ? (Math.floor(p.elapsed / frameRate) % 2 === 0 ? 1 : 2) : 0;
     const jumpOff = p.jumping ? -Math.round(Math.sin(Math.min(1, p.elapsed / p.duration) * Math.PI) * 6) : 0;
     const look = playerLook(run);
     entities.push({
@@ -1279,11 +1312,15 @@ export function Adventure(props: Props) {
     if (down) {
       dirStackRef.current = dirStackRef.current.filter((d) => d.src !== src);
       dirStackRef.current.push({ src, dir });
-      const p = playerRef.current;
-      if (p && modeRef.current === 'walk' && !p.moving && !scriptBusyRef.current && !scriptLockRef.current) p.dir = dir;
     } else {
       dirStackRef.current = dirStackRef.current.filter((d) => d.src !== src);
     }
+  }
+
+  /** Touch RUN button: held down with a direction, the player runs. */
+  function setTouchRun(down: boolean) {
+    if (down) pressedRef.current.add('touchrun');
+    else pressedRef.current.delete('touchrun');
   }
 
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -1293,8 +1330,9 @@ export function Adventure(props: Props) {
     const k = e.key.toLowerCase();
     const dirKey = KEY_DIRS[k];
 
-    if (k === 'shift') {
-      pressedRef.current.add('shift');
+    // B is FireRed's run button; Shift does the same on keyboards that prefer it.
+    if (k === 'shift' || k === 'b') {
+      pressedRef.current.add(k);
       return;
     }
 
@@ -1346,8 +1384,10 @@ export function Adventure(props: Props) {
 
   const keyUpRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyUpRef.current = (e: KeyboardEvent) => {
-    if (e.key.toLowerCase() === 'shift' || !e.shiftKey) pressedRef.current.delete('shift');
-    const dir = KEY_DIRS[e.key.toLowerCase()];
+    const up = e.key.toLowerCase();
+    if (up === 'shift' || !e.shiftKey) pressedRef.current.delete('shift');
+    if (up === 'b') pressedRef.current.delete('b');
+    const dir = KEY_DIRS[up];
     if (dir) dirStackRef.current = dirStackRef.current.filter((d) => d.src !== `k:${dir}`);
   };
 
@@ -1362,6 +1402,7 @@ export function Adventure(props: Props) {
     const onKeyUp = (e: KeyboardEvent) => keyUpRef.current(e);
     const onBlur = () => {
       dirStackRef.current = [];
+      turnRef.current = null;
       pressedRef.current.clear();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1551,7 +1592,7 @@ export function Adventure(props: Props) {
         )}
       </div>
 
-      <TouchControls onDir={setTouchDir} onPrimary={handlePrimary} onSecondary={handleSecondary} />
+      <TouchControls onDir={setTouchDir} onRun={setTouchRun} onPrimary={handlePrimary} onSecondary={handleSecondary} />
     </div>
   );
 }
@@ -1562,12 +1603,14 @@ export function Adventure(props: Props) {
 
 interface TouchProps {
   onDir: (dir: Dir, down: boolean) => void;
+  onRun: (down: boolean) => void;
   onPrimary: () => void;
   onSecondary: () => void;
 }
 
-function TouchControls({ onDir, onPrimary, onSecondary }: TouchProps) {
-  const pressDir = (dir: Dir, down: boolean) => (e: { preventDefault: () => void; currentTarget: HTMLButtonElement; pointerId: number }) => {
+function TouchControls({ onDir, onRun, onPrimary, onSecondary }: TouchProps) {
+  /** Shared hold-button handler: captures the pointer and reports press and release. */
+  const hold = (send: (down: boolean) => void) => (down: boolean) => (e: { preventDefault: () => void; currentTarget: HTMLButtonElement; pointerId: number }) => {
     e.preventDefault();
     if (down) {
       try {
@@ -1576,8 +1619,10 @@ function TouchControls({ onDir, onPrimary, onSecondary }: TouchProps) {
         // Some browsers do not allow capture on every element. Holding still works.
       }
     }
-    onDir(dir, down);
+    send(down);
   };
+  const pressDir = (dir: Dir, down: boolean) => hold((d) => onDir(dir, d))(down);
+  const pressRun = hold(onRun);
 
   return (
     <div className="touch-controls" aria-label="Touch controls">
@@ -1590,6 +1635,7 @@ function TouchControls({ onDir, onPrimary, onSecondary }: TouchProps) {
       </div>
       <div className="touch-actions">
         <button type="button" className="touch-btn b" aria-label="Menu or back" onPointerDown={(e) => { e.preventDefault(); onSecondary(); }}><b>B</b><small>Menu</small></button>
+        <button type="button" className="touch-btn run" aria-label="Hold to run" onPointerDown={pressRun(true)} onPointerUp={pressRun(false)} onPointerCancel={pressRun(false)} onLostPointerCapture={() => onRun(false)}><b>R</b><small>Run</small></button>
         <button type="button" className="touch-btn a" aria-label="Talk or confirm" onPointerDown={(e) => { e.preventDefault(); onPrimary(); }}><b>A</b><small>Talk</small></button>
       </div>
     </div>

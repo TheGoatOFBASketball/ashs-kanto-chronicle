@@ -1152,7 +1152,7 @@ function makeCinnabar(): WorldMap {
   const buildings: BuildingDef[] = [
     { id: 'rest', x: 4, y: 4, w: 5, h: 4, style: 'rest', door: { x: 6, y: 7 }, doorAction: 'rest', label: 'Cinnabar Pokémon Center' },
     { id: 'gym', x: 12, y: 3, w: 6, h: 4, style: 'gym', door: { x: 14, y: 6 }, doorAction: 'gym:blaine', label: 'Cinnabar Gym' },
-    { id: 'mart', x: 19, y: 4, w: 4, h: 3, style: 'shop', door: { x: 20, y: 6 }, doorAction: 'shop', label: 'Cinnabar Poké Mart' },
+    { id: 'mart', x: 19, y: 4, w: 4, h: 3, style: 'shop', door: { x: 21, y: 6 }, doorAction: 'shop', label: 'Cinnabar Poké Mart' },
   ];
   const npcs: NpcDef[] = [
     { id: 'blaine', x: 15, y: 8, dir: 'down', look: 'blaine', name: 'Blaine', lines: [], role: 'gym:blaine' },

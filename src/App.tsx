@@ -133,7 +133,7 @@ export default function App() {
           </div>
         </div>
         <div className="app-bar-actions">
-          <span className="app-kbd-hint">Arrows / WASD move · Z talk · X menu · Shift run</span>
+          <span className="app-kbd-hint">Arrows / WASD move · Z talk · B hold to run · X menu</span>
           <button
             type="button"
             className={`sound-toggle ${muted ? 'is-muted' : ''}`}

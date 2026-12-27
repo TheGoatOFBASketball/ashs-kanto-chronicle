@@ -3,12 +3,12 @@
  *
  * Hardware tile : 8x8 pixels, the smallest square the graphics hardware draws.
  * Metatile      : 2x2 hardware tiles = 16x16 pixels = one player step.
- * Tile index    : 0..1023 = primary tileset, 1024+ = secondary tileset
- *                 (the two tile blocks a GBA map can address at once).
+ * Tile index    : 0..4095 = primary tileset, 4096+ = secondary tileset
+ *                 (refs at or above SECONDARY_BASE belong to the map's own secondary sheet).
  */
 export const HARD_TILE = 8;
 export const SHEET_COLS = 16;
-export const SECONDARY_BASE = 1024;
+export const SECONDARY_BASE = 4096;
 
 export interface Pen {
   px(x: number, y: number, color: string): void;
@@ -88,8 +88,10 @@ export interface MetatileDef {
   /** Four hardware tile indices: [top-left, top-right, bottom-left, bottom-right]. */
   tiles: [number, number, number, number];
   solid: boolean;
-  /** Optional alternate metatile for animation (water). */
+  /** Optional alternate metatile for animation (legacy water). */
   alt?: number;
+  /** Optional ordered animation frames (FireRed water): metatile ids played on a timer. */
+  anim?: number[];
   kind?: string;
 }
 

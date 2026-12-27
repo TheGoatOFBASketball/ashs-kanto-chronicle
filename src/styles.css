@@ -251,6 +251,8 @@ canvas { image-rendering: pixelated; }
 .touch-btn.b { background: radial-gradient(circle at 35% 30%, #b9a9ff, #7a68d8 60%, #5846b0); color: #1a1438; border-color: #392e7a; box-shadow: 0 5px 0 #2a225c; transform: translateY(10px); }
 .touch-btn:active { transform: translateY(-2px) scale(.96); box-shadow: 0 2px 0 #6b4210; }
 .touch-btn.b:active { transform: translateY(14px) scale(.96); box-shadow: 0 2px 0 #2a225c; }
+.touch-btn.run { width: 52px; height: 52px; background: radial-gradient(circle at 35% 30%, #a8f0c4, #46b07c 60%, #2e8460); color: #10331f; border-color: #1f5a3c; box-shadow: 0 5px 0 #143d28; transform: translateY(4px); }
+.touch-btn.run:active { transform: translateY(8px) scale(.96); box-shadow: 0 2px 0 #143d28; }
 .touch-btn b { font-family: var(--pixel-font); font-weight: 400; font-size: 17px; line-height: 1; }
 .touch-btn small { font-size: 11px; font-weight: 700; line-height: 1; opacity: .75; }
 @media (pointer: coarse), (max-width: 820px) { .touch-controls { display: flex; } }
@@ -611,12 +613,21 @@ canvas { image-rendering: pixelated; }
   .battle-message { font-size: 12px; }
   .party-panel-hint { display: none; }
   .touch-btn { width: 62px; height: 62px; }
+  .touch-btn.run { width: 44px; height: 44px; }
+  .touch-actions { gap: 10px; padding-right: 0; }
   .touch-dpad { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
   .ending-team-grid { gap: 6px; }
   .ending-mon { width: 92px; }
   .ending-stats div { min-width: 88px; padding: 6px 8px; }
   .help-layer { padding: 8px; }
   .title-screen { min-height: 82dvh; }
+}
+@media (max-width: 360px) {
+  .touch-controls { padding: 2px 6px 0; }
+  .touch-dpad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 3px; }
+  .touch-btn { width: 54px; height: 54px; }
+  .touch-btn.run { width: 38px; height: 38px; }
+  .touch-actions { gap: 8px; }
 }
 
 /* ================================================================== */

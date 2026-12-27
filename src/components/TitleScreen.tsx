@@ -293,8 +293,9 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
               <section>
                 <h3>Explore</h3>
                 <ul>
-                  <li><kbd>W A S D</kbd> or <kbd>Arrows</kbd> move one tile</li>
-                  <li>Hold <kbd>Shift</kbd> to run</li>
+                  <li><kbd>W A S D</kbd> or <kbd>Arrows</kbd> move one tile. A quick tap only turns in place</li>
+                  <li>Hold <kbd>B</kbd> while moving to run (<kbd>Shift</kbd> works too)</li>
+                  <li>On touch screens, hold the <kbd>R</kbd> button with the D-pad to run</li>
                   <li><kbd>Z</kbd> / <kbd>Enter</kbd> / <kbd>Space</kbd> talk, read, confirm</li>
                   <li><kbd>X</kbd> / <kbd>Esc</kbd> open the Trainer Menu or go back</li>
                 </ul>

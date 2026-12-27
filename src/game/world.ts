@@ -5,6 +5,7 @@ import { buildSecondaryPieces, paintFountainPixels } from './tilesetSecondary';
 import { chimneyLayout, paintBuildingArt, paintEaveStrip } from './buildingArt';
 import { hash } from './tiles';
 import { drawItemIcon } from './gameArt';
+import { installFireRedBuildings } from './fireRedBuildings';
 import { fireRedTallFlatId, installFireRedGround } from './fireRedTiles';
 import { BEHAVIOR, MOVE, type MovePermission, type TileBehavior } from './tilemeta';
 
@@ -92,6 +93,8 @@ export function compileWorld(map: WorldMap): WorldTiles {
   const ix = (x: number, y: number): number => y * w + x;
   // FireRed terrain tiles (grass, paths, trees, ledges, water...). Null if data is missing.
   const fr = installFireRedGround(primary.sheet, metas);
+  // FireRed building + signpost metatiles, decoded into the shared primary tile sheet.
+  const frb = installFireRedBuildings(primary.sheet, metas);
 
   /* 1. GROUND LAYER: terrain characters become ground metatiles (with edge variants).
    *    The same character sets the hidden tile data: movement permission + behavior byte. */
@@ -100,7 +103,7 @@ export function compileWorld(map: WorldMap): WorldTiles {
       const c = at(x, y);
       const i = ix(x, y);
       if (fr) {
-        ground[i] = fr.ground(c, hash(x, y, 2) & 1);
+        ground[i] = fr.ground(c, hash(x, y, 2) & 1, (dx, dy) => at(x + dx, y + dy));
         if (c === '~') perm[i] = MOVE.WATER;
         else if (c === '"') {
           tall[i] = 1;
@@ -167,8 +170,8 @@ export function compileWorld(map: WorldMap): WorldTiles {
     }
   }
 
-  /* 2b. FireRed terrain overlay: tree canopies one cell above each trunk (walk-behind),
-   *     the top layer of the tall grass, and the fire tree crowns on the trees themselves. */
+  /* 2b. FireRed terrain overlay: tree canopies one cell above each trunk (walk-behind).
+   *     Tall grass needs no overlay tile: its legs-covering fringe is drawn over sprites. */
   if (fr) {
     for (let y = 0; y < h; y += 1) {
       for (let x = 0; x < w; x += 1) {
@@ -179,9 +182,6 @@ export function compileWorld(map: WorldMap): WorldTiles {
           if (up >= 0 && overlay[up] === 0 && objects[up] === 0) overlay[up] = fr.treeTop(hash(x, y, 71) & 1);
           // Tree on the top map row (or blocked above): draw its full crown in place.
           else overlay[i] = fr.treeTop(hash(x, y, 71) & 1);
-        } else if (c === '"') {
-          const top = fr.tallTop();
-          if (top) overlay[i] = top;
         }
       }
     }
@@ -190,13 +190,37 @@ export function compileWorld(map: WorldMap): WorldTiles {
   /* 3. Signs: stamped from the secondary tileset on the objects layer (solid). */
   for (const s of map.signs) {
     if (s.x < 0 || s.y < 0 || s.x >= w || s.y >= h) continue;
-    objects[ix(s.x, s.y)] = pieces.sign;
+    objects[ix(s.x, s.y)] = (frb && frb.sign()) || pieces.sign;
     behavior[ix(s.x, s.y)] = BEHAVIOR.SIGN;
   }
 
   /* 4. Buildings: native-size facade -> 8x8 hardware tiles -> objects layer.
    *    A roof-cap strip of the same width goes on the overlay layer one row above. */
   for (const b of map.buildings) {
+    // FireRed facades: real building metatiles (roof top row on the overlay one row above).
+    const frGrid = frb ? frb.building(b) : null;
+    if (frGrid) {
+      for (let my = 0; my < b.h; my += 1) {
+        for (let mx = 0; mx < b.w; mx += 1) {
+          const bx = b.x + mx;
+          const by = b.y + my;
+          if (bx < 0 || by < 0 || bx >= w || by >= h) continue;
+          const isDoor = bx === b.door.x && by === b.door.y;
+          const id = frGrid[my + 1][mx];
+          objects[ix(bx, by)] = isDoor ? frb!.walkable(id) : id;
+          if (isDoor) behavior[ix(bx, by)] = BEHAVIOR.DOOR;
+        }
+      }
+      for (let mx = 0; mx < b.w; mx += 1) {
+        const bx = b.x + mx;
+        const by = b.y - 1;
+        if (bx < 0 || by < 0 || bx >= w || by >= h) continue;
+        const oi = ix(bx, by);
+        if (overlay[oi] === 0) overlay[oi] = frGrid[0][mx];
+      }
+      if (b.style === 'spire') beacons.push({ x: b.x * TILE + (b.door.x - b.x) * TILE + 8, y: b.y * TILE + 12 });
+      continue;
+    }
     const pw = b.w * TILE;
     const ph = b.h * TILE;
     const facade = makeCanvas(pw, ph);
@@ -360,6 +384,9 @@ function drawMetatile(
   if (def.alt) {
     const phase = Math.floor(time * 2.2 + tx * 0.45 + ty * 0.31) & 1;
     if (phase) def = world.metas[def.alt];
+  } else if (def.anim && def.anim.length) {
+    // FireRed water animation: a new frame every 16 ticks at 60 fps, all cells in step.
+    def = world.metas[def.anim[Math.floor((time * 60) / 16) % def.anim.length]];
   }
   const tiles = def.tiles;
   for (let q = 0; q < 4; q += 1) {

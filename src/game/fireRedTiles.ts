@@ -6,22 +6,24 @@
  * and the two-cell trees. The raw FireRed data lives in fireRedTilesData.ts.
  */
 import { TileSheet, type MetatileDef } from './tileSheet';
-import { FR_META, FR_PALS_B64, FR_PRIM_B64, FR_SEC_B64 } from './fireRedTilesData';
+import { FR_META, FR_PALS_B64, FR_PRIM_B64, FR_SEC_B64, FR_WATER_ANIM } from './fireRedTilesData';
 
 export interface FireRedGround {
-  /** Flat ground metatile for a terrain character (0 = none). */
-  ground(ch: string, variant: number): number;
+  /**
+   * Flat ground metatile for a terrain character (0 = none).
+   * nb(dx, dy) returns the terrain character of a neighbour cell, for edge autotiling.
+   */
+  ground(ch: string, variant: number, nb: (dx: number, dy: number) => string): number;
   /** Solid object metatile for a terrain character (0 = none) and its overlay top part. */
   object(ch: string, variant: number): { obj: number; top: number };
   /** Overlay metatile for the top half of a tree, drawn one cell above the trunk. */
   treeTop(variant: number): number;
-  /** Overlay metatile covering the lower legs: tall grass blades. */
-  tallTop(): number;
 }
 
 const PRIMARY_TILES = 0x280; // FireRed lays the secondary tileset right after the 640 primary tiles
 
-let cached: FireRedGround | null | undefined;
+let raw: { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[] } | null | undefined;
+let ready = false;
 let tallFlatId = 0;
 
 function bytes(b64: string): Uint8Array {
@@ -31,27 +33,43 @@ function bytes(b64: string): Uint8Array {
   return out;
 }
 
+function rawTiles(): { prim: Uint8Array; sec: Uint8Array; pals: Uint8Array; anim: Uint8Array[] } | null {
+  if (raw !== undefined) return raw;
+  try {
+    raw = { prim: bytes(FR_PRIM_B64), sec: bytes(FR_SEC_B64), pals: bytes(FR_PALS_B64), anim: FR_WATER_ANIM.map(bytes) };
+  } catch {
+    raw = null;
+  }
+  return raw;
+}
+
 /** Builds the FireRed ground tile table on the shared primary tile sheet. */
 export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): FireRedGround | null {
-  if (cached !== undefined) return cached;
+  // Every map compiles its own metatile list, so the FireRed ground metatiles must be
+  // appended to THIS map's list on every call (only the decoded tile pixels are cached).
+  const r = rawTiles();
+  if (!r) return null;
   try {
-    const prim = bytes(FR_PRIM_B64);
-    const sec = bytes(FR_SEC_B64);
-    const pals = bytes(FR_PALS_B64);
+    const { prim, sec, pals, anim } = r;
     const tileCache = new Map<number, number>();
     const defCache = new Map<string, number>();
 
-    /** Pixel signature -> tile index in `sheet` for one hardware tile of a FireRed metatile entry. */
-    const tileOf = (e: number): number => {
+    /**
+     * Pixel signature -> tile index in `sheet` for one hardware tile of a FireRed metatile entry.
+     * fi = -1 uses the base tileset; fi >= 0 swaps tiles 416..463 (0x1a0..0x1cf) for FireRed
+     * General water animation frame fi (the frames are 48 tiles long, we keep tiles 0..3).
+     */
+    const tileOf = (e: number, fi = -1): number => {
       const tile = e & 0x3ff;
       const hf = (e & 0x400) !== 0;
       const vf = (e & 0x800) !== 0;
       const bank = (e >> 12) & 15;
-      const key = (bank << 16) | (e & 0xfff);
+      const key = (bank << 16) | (e & 0xfff) | ((fi + 1) << 20);
       const hit = tileCache.get(key);
       if (hit !== undefined) return hit;
-      const src = tile < PRIMARY_TILES ? prim : sec;
-      const t = tile < PRIMARY_TILES ? tile : tile - PRIMARY_TILES;
+      const useAnim = fi >= 0 && fi < anim.length && tile >= 0x1a0 && tile < 0x1e0;
+      const src = useAnim ? anim[fi] : tile < PRIMARY_TILES ? prim : sec;
+      const t = useAnim ? tile - 0x1a0 : tile < PRIMARY_TILES ? tile : tile - PRIMARY_TILES;
       const px = new Uint8ClampedArray(8 * 8 * 4);
       for (let py = 0; py < 8; py += 1) {
         for (let x = 0; x < 8; x += 1) {
@@ -77,14 +95,14 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
     };
 
     /** Metatile made of one layer (part 0 = bottom, 1 = top) or both flattened. */
-    const def = (id: number, part: 0 | 1 | 2, solid = false): number => {
+    const def = (id: number, part: 0 | 1 | 2, solid = false, fi = -1): number => {
       const entries = FR_META[id];
       if (!entries) return 0;
       const useBottom = part !== 1;
       const useTop = part !== 0;
       if (!useBottom && !useTop) return 0;
       if (part !== 2 && entries.every((e, k) => k < part * 4 || k >= part * 4 + 4 || (e & 0x3ff) === 0 || (e & 0x3ff) === 0x3ff)) return 0;
-      const key = `${id}:${part}:${solid ? 1 : 0}`;
+      const key = `${id}:${part}:${solid ? 1 : 0}:${fi}`;
       const hit = defCache.get(key);
       if (hit !== undefined) return hit;
       // A flattened metatile (part 2) paints the top layer over the bottom layer, so both
@@ -96,7 +114,7 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
           for (let q = 0; q < 4; q += 1) {
             const e = entries[layer * 4 + q];
             if (!e || (e & 0x3ff) === 0 || (e & 0x3ff) === 0x3ff) continue;
-            const ti = tileOf(e);
+            const ti = tileOf(e, fi);
             const sx0 = (ti % sheet.cols) * 8;
             const sy0 = Math.floor(ti / sheet.cols) * 8;
             const data = sheet.readTile(sx0, sy0);
@@ -137,7 +155,7 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
         tiles = [0, 0, 0, 0];
         for (let q = 0; q < 4; q += 1) {
           const e = entries[part * 4 + q];
-          tiles[q] = e && (e & 0x3ff) !== 0 && (e & 0x3ff) !== 0x3ff ? tileOf(e) : tileOf(0);
+          tiles[q] = e && (e & 0x3ff) !== 0 && (e & 0x3ff) !== 0x3ff ? tileOf(e, fi) : tileOf(0, fi);
         }
         // An all-transparent layer needs no metatile.
         let any = false;
@@ -153,24 +171,122 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       return idOut;
     };
 
-    const groundMap: Record<string, number[]> = {
-      '.': [8, 9],
-      ',': [13],
-      ':': [13],
-      s: [13],
-      b: [13],
-      o: [13],
-      '~': [299],
-      '"': [212],
-      f: [132],
-      j: [135],
+    /**
+     * Builds one metatile from four quadrants of existing FireRed metatiles (src = the metatile
+     * to take quadrant 0..3 from: top-left, top-right, bottom-left, bottom-right). Used for the
+     * shapes a single FireRed path piece cannot cover: 1-wide strips, dead ends, single tiles and
+     * junctions with more than one grass corner. Every 8x8 tile is a FireRed tile, unchanged.
+     */
+    const compCache = new Map<string, number>();
+    const compose = (src: [number, number, number, number]): number => {
+      const key = src.join(',');
+      const hit = compCache.get(key);
+      if (hit !== undefined) return hit;
+      const tiles: [number, number, number, number] = [0, 0, 0, 0];
+      for (let q = 0; q < 4; q += 1) {
+        const e = FR_META[src[q]]?.[q] ?? 0;
+        tiles[q] = e && (e & 0x3ff) !== 0 && (e & 0x3ff) !== 0x3ff ? tileOf(e) : tileOf(0);
+      }
+      const out = metas.length;
+      metas.push({ tiles, solid: false });
+      compCache.set(key, out);
+      return out;
+    };
+
+    /* ---- FireRed edge autotiling, taken from the real FireRed maps ---- */
+    // Sand path, stone road, sand beach, bridge and fountain plaza cells belong to one
+    // connected path. Water counts as path too, so sand meets water without a grass fringe.
+    const isPath = (c: string): boolean => c === ',' || c === ':' || c === 's' || c === 'b' || c === 'o' || c === '~';
+    // A bridge is a sand causeway over water: water keeps flowing under it (no bank there).
+    const isWater = (c: string): boolean => c === '~' || c === 'b';
+
+    /** Final sand path metatile for a cell from its 8 neighbours (General 211..229, 258..261). */
+    const sandFor = (nb: (dx: number, dy: number) => string): number => {
+      const one = (id: number): number => def(id, 2);
+      const n = isPath(nb(0, -1));
+      const e = isPath(nb(1, 0));
+      const s = isPath(nb(0, 1));
+      const w = isPath(nb(-1, 0));
+      const card = (n ? 1 : 0) | (e ? 2 : 0) | (s ? 4 : 0) | (w ? 8 : 0);
+      if (card === 15) {
+        // Path interior; each missing diagonal shows a grass corner (inner corner tile 258..261).
+        const nw = !isPath(nb(-1, -1)), ne = !isPath(nb(1, -1)), sw = !isPath(nb(-1, 1)), se = !isPath(nb(1, 1));
+        if (!nw && !ne && !sw && !se) return one(220);
+        return compose([nw ? 258 : 220, ne ? 259 : 220, sw ? 260 : 220, se ? 261 : 220]);
+      }
+      switch (card) {
+        case 14: return one(212); // top edge (no path to the north)
+        case 11: return one(228); // bottom edge
+        case 7: return one(219); // left edge
+        case 13: return one(221); // right edge
+        case 6: return one(211); // top-left outer corner (path runs east and south)
+        case 12: return one(213); // top-right outer corner
+        case 3: return one(227); // bottom-left outer corner
+        case 9: return one(229); // bottom-right outer corner
+        case 5: return compose([219, 221, 219, 221]); // 1-wide vertical strip: fringe left and right
+        case 10: return compose([212, 212, 228, 228]); // 1-wide horizontal strip: fringe top and bottom
+        case 1: return compose([219, 221, 227, 229]); // dead end pointing north
+        case 4: return compose([211, 213, 219, 221]); // dead end pointing south
+        case 2: return compose([211, 212, 227, 228]); // dead end pointing east
+        case 8: return compose([212, 213, 228, 229]); // dead end pointing west
+        default: return compose([211, 213, 227, 229]); // single isolated tile: fringe on all sides
+      }
+    };
+
+    /** Water metatile from the neighbours: earth banks on the top, left and right sides (General 288..300). */
+    const waterFor = (nb: (dx: number, dy: number) => string): number => {
+      const n = isWater(nb(0, -1));
+      const w = isWater(nb(-1, 0));
+      const e = isWater(nb(1, 0));
+      if (!n) return !w ? 288 : !e ? 289 : 291; // top row: corner / corner / top bank
+      if (!w) return 298; // left bank
+      if (!e) return 300; // right bank
+      return 299; // open water
+    };
+
+    // FireRed water animation: metatile 299 and its bank edges all use tiles 416..419 (0x1a0..0x1a3),
+    // which the game swaps for the 8 frames of the General water animation. Build all frames
+    // once; drawWorldLayer picks the frame from the clock and every water cell stays in sync.
+    const waterAnims = new Map<number, number>();
+    const waterDef = (id: number): number => {
+      const hit = waterAnims.get(id);
+      if (hit !== undefined) return hit;
+      const frames: number[] = [];
+      for (let f = 0; f < anim.length; f += 1) {
+        const mid = def(id, 2, false, f);
+        if (!mid) return 0;
+        frames.push(mid);
+      }
+      if (!frames.length) return 0;
+      metas[frames[0]].anim = frames;
+      waterAnims.set(id, frames[0]);
+      return frames[0];
     };
 
     const table: FireRedGround = {
-      ground(ch, variant) {
-        const ids = groundMap[ch] ?? [8, 9];
-        const pick = ids[variant % ids.length];
-        return def(pick, 2);
+      ground(ch, variant, nb) {
+        switch (ch) {
+          case ',':
+          case ':':
+          case 's':
+          case 'b':
+          case 'o':
+            return sandFor(nb);
+          case '~':
+            return waterDef(waterFor(nb));
+          case '"':
+            return def(13, 2); // FireRed tall grass
+          case 'f':
+            return def(4, 2); // FireRed flowers
+          case 'j':
+            return def(135, 2); // ledge
+          case '.':
+            // Grass right below a water body carries the FireRed earth bank along its top.
+            if (nb(0, -1) === '~') return def(307, 2);
+            return def(8 + (variant & 1), 2);
+          default:
+            return def(8 + (variant & 1), 2);
+        }
       },
       object(ch, variant) {
         if (ch === 'T') {
@@ -186,22 +302,19 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       treeTop(variant) {
         return def(28 + (variant & 1), 2);
       },
-      tallTop() {
-        return def(212, 1);
-      },
     };
-    cached = table;
-    tallFlatId = def(212, 2);
+    tallFlatId = def(13, 2);
+    ready = true;
     return table;
   } catch {
-    cached = null;
+    ready = false;
     return null;
   }
 }
 
 /** True once the FireRed ground tiles have been installed. */
 export function fireRedGroundReady(): boolean {
-  return Boolean(cached);
+  return ready;
 }
 
 /** Flat metatile id of the FireRed tall grass (0 when unavailable). */

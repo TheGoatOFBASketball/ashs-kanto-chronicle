@@ -253,6 +253,12 @@ export class AudioEngine {
     this.noise(0.025, 0.018, 900, 0, 1.2);
   }
 
+  /** Short hop sound when the player jumps over a one-way ledge. */
+  jump(): void {
+    if (!this.ready()) return;
+    this.tone(360, 720, 0.12, 'triangle', 0.06);
+  }
+
   encounter(): void {
     if (!this.ready()) return;
     [440, 554, 659, 880].forEach((f, i) => this.tone(f, f * 1.02, 0.12, 'square', 0.06, i * 0.09));
