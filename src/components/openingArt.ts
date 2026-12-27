@@ -1,245 +1,82 @@
 /**
- * Original pixel art used only by the FireRed-style opening:
- * Gengar, Nidorino, Nidoran♀ and Professor Oak (plus a small grid renderer).
- * Gameplay sprites live in ../game/creatures.ts; these grids are larger
- * so they stay readable in the big intro shots.
+ * Real FireRed opening art (extracted from the Game Boy Advance graphics and
+ * rendered to PNG). Used only by the FireRed-style opening:
+ * intro film scenes 1-3 (src/intro.c), the Pikachu guide and Oak's speech
+ * (src/oak_speech.c).
  */
+import s1Bg from '../assets/opening/s1-bg.png';
+import s1Grass from '../assets/opening/s1-grass.png';
+import s2Bg from '../assets/opening/s2-bg.png';
+import s2Plants from '../assets/opening/s2-plants.png';
+import s2GengarClose from '../assets/opening/s2-gengar-close.png';
+import s2NidorinoClose from '../assets/opening/s2-nidorino-close.png';
+import s2Gengar from '../assets/opening/s2-gengar.png';
+import s2Nidorino from '../assets/opening/s2-nidorino.png';
+import s3Bg from '../assets/opening/s3-bg.png';
+import s3GengarBg from '../assets/opening/s3-gengar-bg.png';
+import s3Nidorino from '../assets/opening/s3-nidorino.png';
+import s3GengarTl from '../assets/opening/s3-gengar-tl.png';
+import s3GengarTr from '../assets/opening/s3-gengar-tr.png';
+import s3GengarBl from '../assets/opening/s3-gengar-bl.png';
+import s3GengarBr from '../assets/opening/s3-gengar-br.png';
+import s3Grass from '../assets/opening/s3-grass.png';
+import s3Swipe from '../assets/opening/s3-swipe.png';
+import s3Dust from '../assets/opening/s3-dust.png';
+import pikaBg from '../assets/opening/pika-bg.png';
+import pikaBody from '../assets/opening/pika-body.png';
+import pikaEars from '../assets/opening/pika-ears.png';
+import pikaEyes from '../assets/opening/pika-eyes.png';
+import platform from '../assets/opening/platform.png';
+import oakBg from '../assets/opening/oak-bg.png';
+import oakPic from '../assets/opening/oak-pic.png';
+import nidoranF from '../assets/opening/nidoran-f.png';
+import pokeball from '../assets/opening/pokeball.png';
 
-export interface GridDef {
-  rows: string[];
-  pal: Record<string, string>;
-  width: number;
-  height: number;
-}
+const OPENING_ART = {
+  's1-bg': s1Bg,
+  's1-grass': s1Grass,
+  's2-bg': s2Bg,
+  's2-plants': s2Plants,
+  's2-gengar-close': s2GengarClose,
+  's2-nidorino-close': s2NidorinoClose,
+  's2-gengar': s2Gengar,
+  's2-nidorino': s2Nidorino,
+  's3-bg': s3Bg,
+  's3-gengar-bg': s3GengarBg,
+  's3-nidorino': s3Nidorino,
+  's3-gengar-tl': s3GengarTl,
+  's3-gengar-tr': s3GengarTr,
+  's3-gengar-bl': s3GengarBl,
+  's3-gengar-br': s3GengarBr,
+  's3-grass': s3Grass,
+  's3-swipe': s3Swipe,
+  's3-dust': s3Dust,
+  'pika-bg': pikaBg,
+  'pika-body': pikaBody,
+  'pika-ears': pikaEars,
+  'pika-eyes': pikaEyes,
+  platform,
+  'oak-bg': oakBg,
+  'oak-pic': oakPic,
+  'nidoran-f': nidoranF,
+  pokeball,
+} as const;
 
-// Rows may be shorter than the widest row; the missing cells stay transparent.
-const def = (rows: string[], pal: Record<string, string>): GridDef => ({
-  rows,
-  pal,
-  width: Math.max(...rows.map((r) => r.length)),
-  height: rows.length,
-});
+export type OpeningArtName = keyof typeof OPENING_ART;
+export type OpeningArt = Record<OpeningArtName, HTMLImageElement>;
 
-const GENGAR_PAL: Record<string, string> = {
-  o: '#241436', p: '#7a4fa8', P: '#5a3784', h: '#a274d0', e: '#432668',
-  r: '#e8483a', R: '#ff9a7a', k: '#2a1220', w: '#f6f2ff', W: '#c4bcdc', m: '#2a1238',
-};
-
-/** Gengar from the front: red eyes and a wide white grin. */
-export const GENGAR_FRONT = def([
-  '.....oo..........oo.....',
-  '....oppo........oppo....',
-  '...oppPpo......oppPpo...',
-  '...opPePpo....oppePpo...',
-  '..oppPePPpo..oppPePppo..',
-  '..oppPPPPppooppPPPPppo..',
-  '.oppPPppppppppppppppPPppo',
-  '.opphpooooooooooooopohppo',
-  '.opppoRrroPPPPPPorrRopppo',
-  '.opppoRkroPPPPPPorkRopppo',
-  '.oppppoorrppppppprroopppo',
-  '.oppppppppppppppppppppppo',
-  '.oppppooooooooooooooppppo',
-  '.opppoRwkwkwkwkwkwkwRoppo',
-  '.opppoWkwkwkwkwkwkwWRoppo',
-  '.opppppokwkwkwkwkwopppppo',
-  '..oppppPPoooooooPPpppppo.',
-  '..opppPPpppppppppppPPppo.',
-  '...opppPPPPPPPPPPPppppo..',
-  '...opppoppppppppppppppo..',
-  '...oppo.oppppppppppo.oppo',
-  '..oooo..oooooooooooo..ooo',
-  '........................',
-], GENGAR_PAL);
-
-/** Gengar from behind: spiky purple back for the fight shot. */
-export const GENGAR_BACK = def([
-  '....o...oo....oo...o....',
-  '...opo..oPpo.oPpo.opo...',
-  '...oppo.opPpooPPpo.oppo.',
-  '..oppPpoopPPppPPpoopPppo',
-  '.oppPPpppPPPPPPPPpppPPppo',
-  '.oppPppppPPPPPPPPppppPppo',
-  '.opPppppppPPPPPPppppppPpo',
-  '.opPppppppppppppppppppPpo',
-  '.opPppPppppppppppppPppPpo',
-  '.oppPPPppppppppppppPPPppo',
-  '..oppPPPppppppppppPPPppo.',
-  '..opppPPPpppppppppPPPppo.',
-  '...opppPPPpppppppPPPppo..',
-  '...oppppPPpppppppPPppppo.',
-  '..oppppppPpppppppPppppppo',
-  '..opppppppppppppppppppppo',
-  '..opppPppppppppppppppPppo',
-  '..opppPPpppppppppppPPpppo',
-  '...oppppPppppppppPpppppo.',
-  '...opppo.oppppppppo.oppo.',
-  '...oppo...oooooooo...opo.',
-  '..opppo..oppo..oppo..oppo',
-  '..oooo...ooo....ooo...ooo',
-], GENGAR_PAL);
-
-const NIDO_PAL: Record<string, string> = {
-  o: '#2f1c50', p: '#9c6ad4', P: '#7646ac', h: '#c79af2', e: '#d45c7c',
-  r: '#e8483a', R: '#ff9a7a', k: '#2a1220', g: '#f2e2b0', G: '#c8aa6a',
-  w: '#f6f2ff', m: '#3a1638', M: '#e06a8a',
-};
-
-/** Nidorino facing left: horn, big ears and red eye. */
-export const NIDORINO = def([
-  '.......oooo...oooo..........',
-  '......oppepo.oppepo.........',
-  '.....opPePpoopPePppo........',
-  '...gGoppPePPppPePPpoo.opo...',
-  '..gGGGoppPPPPPPPPPPppooppPo..',
-  '.gGGGGoppPPPPPPPPPPpppPPppo..',
-  '..oooooopPPPPPPPPPPppppPppPo.',
-  '...opphpoRrroPPPPPPpppPpPpo..',
-  '..opphporRkroPPPPPPppPpPppo..',
-  '..opppporrrrpooPPPPppPpPppo..',
-  '.oppPpooooppPPPPPPPppPpPppo..',
-  '..oppPPppppppPPPPPPppPpPppo..',
-  '...oppPPpppppPPPPPPppPpPpo...',
-  '...oppoopppppooooPPppooooo...',
-  '...oppo.opppo....oppo.oppo...',
-  '...oppo.opppo....oppo.oppo...',
-  '...oppo.oppoo....oppo.oppoo..',
-  '...oooo.ooooo....oooo.ooooo..',
-], NIDO_PAL);
-
-/** Nidorino with its mouth open for the cry. */
-export const NIDORINO_CRY = def(
-  NIDORINO.rows.map((row, y) => {
-    if (y === 9) return '..oppppoMmmMooPPPPppPpPppo...';
-    if (y === 10) return '.oppPpoMmmMmpPPPPPPppPpPppo..';
-    if (y === 11) return '..oppPPoMMmoPPPPPPPppPpPppo..';
-    if (y === 12) return '...oppPPooopPPPPPPPppPpPpo...';
-    return row;
-  }),
-  NIDO_PAL,
-);
-
-const NIDORAN_PAL: Record<string, string> = {
-  o: '#33295e', p: '#9d9ce8', P: '#7a77cc', h: '#c6c4f8', e: '#e06a8a',
-  r: '#e8483a', R: '#ff9a7a', k: '#2a1220', w: '#f6f2ff',
-};
-
-/** Nidoran♀, the Pokémon Oak lets out of its Poké Ball during the speech. */
-export const NIDORAN_F = def([
-  '....oo.....oo...',
-  '...oppo...oppo..',
-  '..opePpo.oppePo.',
-  '..oppPpopppPppo.',
-  '.oohppppppppppo.',
-  '.ohpprRppprRppo.',
-  '.oppprkpppkrppo.',
-  '..opPppppppppPo.',
-  '..opppppppppPPo.',
-  '...oppppppPPpo..',
-  '..opPppppPo.o...',
-  '....oopppoPo....',
-  '....opppppo.....',
-  '....opooopo.....',
-], NIDORAN_PAL);
-
-const OAK_PAL: Record<string, string> = {
-  o: '#2a2a4a', h: '#e2dcb8', H: '#b9b08e', s: '#ffe6cd', S: '#e2c1a0', w: '#ffffff', W: '#ccd5ea',
-  p: '#ac94de', P: '#8373ac', k: '#cdbd73', K: '#a89858', b: '#8a5a3e', B: '#5a3a28', e: '#3a2a3c', m: '#9c5f48',
-};
-
-/** Professor Oak: lab coat, purple shirt, khaki trousers, one hand held out. */
-export const OAK = def([
-  '................ooo.............',
-  '..............oohhhoo...........',
-  '...........ooohhhhhhhoo.........',
-  '..........ohHHhhhhhhhhhoo.......',
-  '.........ohhhhhhhhhHHHhhho......',
-  '........ohhhhhhhhhhHHHhhhho.....',
-  '........ohHHhhhHHhhhhhHHHho.....',
-  '........ohHHhhhhhhhhhhHHHho.....',
-  '........ohhhshhsssshhssshho.....',
-  '........ohhhseeesssseeeshho.....',
-  '........ohhhseessssseesshho.....',
-  '.........oooseessSSseeSsoo......',
-  '...........osssssmmmssSso.......',
-  '...........osssssssssssso.......',
-  '...........oosSSSSSSSSsoo.......',
-  '.........oowwwoSSSSSSowwwoo.....',
-  '........owwwwwpsssssspwwwwwoo...',
-  '.......ooWwwwwWpppppPWwwwwwWwo..',
-  '.....oowwwwwwwWpppppPWwwwwwWwo..',
-  '.oooowwwwwwwwwWpppppPWwwwwwWwo..',
-  'ossWWwwwwWwwwwWpppppPWwwwwwWwo..',
-  'sssWWwwwwWwwwwWppppppWwwwwwWwo..',
-  'sSSWWwwwwWwwwwWeekkeessswwwWwo..',
-  'ooSSoWWWWWwwwwWkkkkkKssswwwWwo..',
-  '..oo.ooooWwwwwWkkkkkKWSSwwwwwo..',
-  '........oWwwwwWkkkkkKWwwwwwwwo..',
-  '........oWwwwwWkkkkkKWwwwwWoo...',
-  '........oWwwwwWkkkkkKWwwwwWo....',
-  '........oWWWWWWkkkkkKWWWWWWo....',
-  '.........ookkkkkkkkkkkKKKoo.....',
-  '..........okkkkkkkkkkkKKKo......',
-  '..........okkkkkkkkkkkKKKo......',
-  '..........okkkkkkkkkkkKKKo......',
-  '..........okkkkkkkkkkkkkko......',
-  '..........okkkkkKKkkkkkkKo......',
-  '..........okkkkkKKkkkkkkKo......',
-  '..........okkkkkKKkkkkkkKo......',
-  '..........okkkkkKKkkkkkkKo......',
-  '..........okkkkkKKkkkkkkKo......',
-  '..........okkkkkKKokkkkkKo......',
-  '..........okkkkkKKokkkkkKo......',
-  '..........okkkkkKKokkkkkKo......',
-  '..........okkkkkKKokkkkkKo......',
-  '..........okkkkkKKokkkkkKo......',
-  '..........okkkkkkookkkkkko......',
-  '.........obbbbbbbbobbbbbbbo.....',
-  '........obbbbbbbbbobbbbbbbo.....',
-  '.........oBBBBBBBBoBBBBBBBo.....',
-], OAK_PAL);
-
-export interface GridDrawOptions {
-  /** Horizontal and vertical scale around the feet anchor. */
-  sx?: number;
-  sy?: number;
-  /** Rotation in radians around the feet anchor. */
-  rotate?: number;
-  alpha?: number;
-  /** Draw the whole shape in one colour (hit flashes). */
-  silhouette?: string;
-}
-
-/**
- * Draws a grid with the bottom centre of its box at (cx, bottomY).
- * `scale` is the size of one art pixel in logical canvas units (480x320 space).
- */
-export function drawGrid(
-  ctx: CanvasRenderingContext2D,
-  grid: GridDef,
-  cx: number,
-  bottomY: number,
-  scale: number,
-  opts: GridDrawOptions = {},
-): void {
-  const { sx = 1, sy = 1, rotate = 0, alpha = 1, silhouette } = opts;
-  if (alpha <= 0) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.translate(cx, bottomY);
-  if (rotate !== 0) ctx.rotate(rotate);
-  ctx.scale(sx, sy);
-  const left = -(grid.width * scale) / 2;
-  const top = -(grid.height * scale);
-  const size = Math.ceil(scale);
-  for (let y = 0; y < grid.height; y += 1) {
-    const row = grid.rows[y];
-    for (let x = 0; x < row.length; x += 1) {
-      const ch = row[x];
-      if (ch === '.') continue;
-      ctx.fillStyle = silhouette ?? grid.pal[ch] ?? '#ff00ff';
-      ctx.fillRect(Math.round(left + x * scale), Math.round(top + y * scale), size, size);
-    }
-  }
-  ctx.restore();
+/** Loads every opening image once; resolves when all of them are decoded. */
+export function loadOpeningArt(): Promise<OpeningArt> {
+  const names = Object.keys(OPENING_ART) as OpeningArtName[];
+  return Promise.all(
+    names.map(
+      (name) =>
+        new Promise<[OpeningArtName, HTMLImageElement]>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve([name, img]);
+          img.onerror = () => reject(new Error(`Could not load opening art: ${name}`));
+          img.src = OPENING_ART[name];
+        }),
+    ),
+  ).then((entries) => Object.fromEntries(entries) as OpeningArt);
 }

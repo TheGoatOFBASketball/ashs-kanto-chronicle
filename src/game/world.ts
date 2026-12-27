@@ -4,6 +4,8 @@ import { getPrimaryTiles, groundMask } from './tilesetPrimary';
 import { buildSecondaryPieces, paintFountainPixels } from './tilesetSecondary';
 import { chimneyLayout, paintBuildingArt, paintEaveStrip } from './buildingArt';
 import { hash } from './tiles';
+import { drawItemIcon } from './gameArt';
+import { fireRedTallFlatId, installFireRedGround } from './fireRedTiles';
 import { BEHAVIOR, MOVE, type MovePermission, type TileBehavior } from './tilemeta';
 
 /**
@@ -48,6 +50,8 @@ export interface WorldTiles {
   primaryTiles: number;
   secondaryTiles: number;
   metatileCount: number;
+  /** True when the terrain uses the FireRed ground tiles (General + Pallet Town). */
+  fr: boolean;
 }
 
 // Cached per map object, so a changed map can never reuse stale tiles.
@@ -86,6 +90,8 @@ export function compileWorld(map: WorldMap): WorldTiles {
 
   const at = (x: number, y: number): string => (x < 0 || y < 0 || x >= w || y >= h ? 'T' : map.rows[y][x]);
   const ix = (x: number, y: number): number => y * w + x;
+  // FireRed terrain tiles (grass, paths, trees, ledges, water...). Null if data is missing.
+  const fr = installFireRedGround(primary.sheet, metas);
 
   /* 1. GROUND LAYER: terrain characters become ground metatiles (with edge variants).
    *    The same character sets the hidden tile data: movement permission + behavior byte. */
@@ -93,6 +99,18 @@ export function compileWorld(map: WorldMap): WorldTiles {
     for (let x = 0; x < w; x += 1) {
       const c = at(x, y);
       const i = ix(x, y);
+      if (fr) {
+        ground[i] = fr.ground(c, hash(x, y, 2) & 1);
+        if (c === '~') perm[i] = MOVE.WATER;
+        else if (c === '"') {
+          tall[i] = 1;
+          behavior[i] = BEHAVIOR.TALL_GRASS;
+        } else if (c === 'j') {
+          perm[i] = MOVE.LEDGE_DOWN;
+          behavior[i] = BEHAVIOR.LEDGE_DOWN;
+        }
+        continue;
+      }
       let id = primary.grass[hash(x, y, 2) & 1];
       if (c === ',') id = primary.dirt[groundMask(c, at, x, y)];
       else if (c === ':') id = primary.stone[groundMask(c, at, x, y)];
@@ -118,6 +136,20 @@ export function compileWorld(map: WorldMap): WorldTiles {
     for (let x = 0; x < w; x += 1) {
       const c = at(x, y);
       const i = ix(x, y);
+      if (fr) {
+        if (c === 'F') objects[i] = primary.fence;
+        else if (c === 'L') objects[i] = pieces.log;
+        else if (c === 'l') {
+          objects[i] = pieces.lampPost;
+          overlay[i] = pieces.lampHead;
+          lamps.push({ x: x * TILE + 8, y: y * TILE + 5 });
+        } else {
+          const o = fr.object(c, hash(x, y, 33) & 1);
+          if (o.obj) objects[i] = o.obj;
+          if (o.top) overlay[i] = o.top;
+        }
+        continue;
+      }
       if (c === 'T') {
         objects[i] = primary.treeLower;
         overlay[i] = primary.treeCrown[hash(x, y, 33) & 1];
@@ -131,6 +163,26 @@ export function compileWorld(map: WorldMap): WorldTiles {
         objects[i] = pieces.lampPost;
         overlay[i] = pieces.lampHead;
         lamps.push({ x: x * TILE + 8, y: y * TILE + 5 });
+      }
+    }
+  }
+
+  /* 2b. FireRed terrain overlay: tree canopies one cell above each trunk (walk-behind),
+   *     the top layer of the tall grass, and the fire tree crowns on the trees themselves. */
+  if (fr) {
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const c = at(x, y);
+        const i = ix(x, y);
+        if (c === 'T') {
+          const up = y > 0 ? ix(x, y - 1) : -1;
+          if (up >= 0 && overlay[up] === 0 && objects[up] === 0) overlay[up] = fr.treeTop(hash(x, y, 71) & 1);
+          // Tree on the top map row (or blocked above): draw its full crown in place.
+          else overlay[i] = fr.treeTop(hash(x, y, 71) & 1);
+        } else if (c === '"') {
+          const top = fr.tallTop();
+          if (top) overlay[i] = top;
+        }
       }
     }
   }
@@ -263,6 +315,7 @@ export function compileWorld(map: WorldMap): WorldTiles {
     primaryTiles: primary.sheet.tileCount,
     secondaryTiles: secondary.tileCount,
     metatileCount: metas.length,
+    fr: Boolean(fr),
   };
   worldCache.set(map, world);
   return world;
@@ -372,6 +425,27 @@ export function drawTallGrassFringe(ctx: CanvasRenderingContext2D, map: WorldMap
   const y0 = Math.max(0, Math.floor(camY / TILE));
   const x1 = Math.min(world.w - 1, Math.floor((camX + VIEW_W - 1) / TILE));
   const y1 = Math.min(world.h - 1, Math.floor((camY + VIEW_H - 1) / TILE));
+  if (world.fr) {
+    // FireRed style: the leafy grass tile overlaps the lower body. Redraw the bottom half of
+    // the tall-grass metatile over whatever stands in the cell, with a small wind sway.
+    const flat = fireRedTallFlatId();
+    const def = flat > 0 ? world.metas[flat] : undefined;
+    if (!def) return;
+    const sheet = world.primary;
+    for (let ty = y0; ty <= y1; ty += 1) {
+      for (let tx = x0; tx <= x1; tx += 1) {
+        if (!world.tall[ty * world.w + tx]) continue;
+        const sway = Math.round(Math.sin(time * 2.2 + tx * 0.9 + ty * 0.55) * 1.1);
+        for (let q = 2; q < 4; q += 1) {
+          const local = def.tiles[q];
+          const sx = (local % sheet.cols) * 8;
+          const sy = Math.floor(local / sheet.cols) * 8;
+          ctx.drawImage(sheet.canvas, sx, sy, 8, 8, tx * TILE - camX + (q & 1) * 8 + sway, ty * TILE - camY + 8, 8, 8);
+        }
+      }
+    }
+    return;
+  }
   for (let ty = y0; ty <= y1; ty += 1) {
     for (let tx = x0; tx <= x1; tx += 1) {
       if (!world.tall[ty * world.w + tx]) continue;
@@ -454,6 +528,8 @@ export function drawPickupProp(ctx: CanvasRenderingContext2D, sx: number, sy: nu
   ctx.fillStyle = 'rgba(20, 20, 40, 0.24)';
   ctx.fillRect(cx - 4, base, 8, 1);
   ctx.fillRect(cx - 2, base + 1, 4, 1);
+  // FireRed item icon (Poké Ball, Potion, Revive, Nugget for coins).
+  if (drawItemIcon(ctx, kind, cx, base - 10 + bob, 22)) return;
   if (kind === 'coins') {
     R(-4, -7 + bob, 8, 7, '#7a5b2b');
     R(-3, -6 + bob, 6, 5, '#ffd166');

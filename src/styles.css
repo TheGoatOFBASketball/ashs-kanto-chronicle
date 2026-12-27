@@ -100,46 +100,6 @@ canvas { image-rendering: pixelated; }
   container-type: inline-size;
 }
 .title-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; z-index: 0; }
-.title-shade {
-  position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(11, 9, 34, .94) 0%, rgba(12, 10, 36, .82) 34%, rgba(12, 10, 36, .35) 58%, rgba(12, 10, 36, .02) 82%),
-    linear-gradient(0deg, rgba(11, 9, 34, .72) 0%, rgba(11, 9, 34, 0) 36%);
-}
-.title-content {
-  position: absolute; inset: 0; z-index: 2;
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
-  padding: 3.5% 5% 3.5% 5.6%; width: 70%;
-}
-.title-emblem {
-  position: relative; width: clamp(42px, 5.2cqw, 62px); aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff6cf, #ffd166 55%, #e08a2e);
-  border: 3px solid #8a6a24; margin-bottom: clamp(12px, 1.8cqw, 22px);
-  box-shadow: 0 0 38px rgba(255, 209, 102, .55);
-}
-.title-emblem::before {
-  content: ''; position: absolute; inset: -34%; border-radius: 50%; z-index: -1;
-  background: repeating-conic-gradient(from 0deg, rgba(255, 209, 102, .55) 0deg 7deg, transparent 7deg 30deg);
-  -webkit-mask: radial-gradient(circle, transparent 52%, #000 53%);
-  mask: radial-gradient(circle, transparent 52%, #000 53%);
-  animation: spin 36s linear infinite;
-}
-.emblem-sun { position: absolute; inset: 26%; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fffdf0, #ffe9a8 60%, #ffbf5e); }
-.emblem-ray { display: none; }
-.title-kicker { margin: 0 0 10px; font-family: var(--pixel-font); font-size: clamp(8px, .95cqw, 12px); color: #ffd166; letter-spacing: .03em; }
-.game-logo { margin: 0; font-family: var(--pixel-font); font-weight: 400; line-height: 1.02; display: flex; flex-direction: column; gap: .08em; }
-.logo-top {
-  font-size: clamp(30px, 5.1cqw, 64px); color: #fff0c2;
-  -webkit-text-stroke: .035em #2a1a4e;
-  text-shadow: .06em .07em 0 #5a2a6e, .1em .11em 0 #1b1438, 0 0 .3em rgba(255, 209, 102, .35);
-}
-.logo-bottom {
-  font-size: clamp(26px, 4.45cqw, 56px); color: #ffb15c; margin-left: .48em;
-  -webkit-text-stroke: .035em #3a1a2e;
-  text-shadow: .06em .07em 0 #8a3450, .1em .11em 0 #1b1438, 0 0 .3em rgba(255, 130, 80, .35);
-}
-.title-tagline { margin: clamp(12px, 1.9cqw, 22px) 0 clamp(12px, 2cqw, 24px); max-width: 34em; font-size: clamp(14px, 1.65cqw, 21px); line-height: 1.4; color: #ffe9d2; text-shadow: 0 2px 6px rgba(10, 8, 28, .8); }
-.title-menu { display: flex; flex-direction: column; gap: clamp(8px, 1cqw, 12px); align-items: stretch; width: min(100%, 340px); }
 .title-btn {
   font-family: var(--body-font); font-weight: 700; font-size: clamp(15px, 1.55cqw, 20px);
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; text-align: left;
@@ -163,13 +123,6 @@ canvas { image-rendering: pixelated; }
 .title-btn.primary small { color: #6b4418; }
 .btn-spark { color: #ffd166; font-size: .82em; }
 .title-btn.primary .btn-spark { color: #8a4a12; }
-.title-note { margin: 10px 0 0; font-size: clamp(10px, 1.05cqw, 13px); line-height: 1.4; color: #a99ed0; max-width: 36em; }
-.title-badges { display: flex; flex-wrap: wrap; gap: 7px; margin-top: clamp(12px, 1.8cqw, 22px); }
-.title-badges span {
-  display: inline-flex; align-items: center; gap: 6px; font-size: clamp(11px, 1.1cqw, 14px); font-weight: 600; color: #ffeccb;
-  background: rgba(18, 14, 42, .68); border: 1px solid rgba(255, 232, 168, .26); border-radius: 999px; padding: 5px 10px;
-}
-.title-badges span::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ffd166; }
 
 /* ------------------------- Kicker / name field / help --------------------- */
 .help-layer {
@@ -627,16 +580,8 @@ canvas { image-rendering: pixelated; }
   .brand em { display: none; }
   .app-main { align-items: flex-start; padding-top: 4px; }
   .title-screen { width: 100%; aspect-ratio: auto; min-height: 80dvh; border-radius: 18px; }
-  .title-shade { background: linear-gradient(180deg, rgba(11, 9, 34, .16) 0%, rgba(11, 9, 34, .68) 40%, rgba(11, 9, 34, .94) 70%, rgba(11, 9, 34, .98) 100%); }
-  .title-content { position: relative; width: 100%; min-height: 80dvh; justify-content: flex-end; padding: 26px 22px 28px; }
-  .title-emblem { width: 46px; margin-bottom: 14px; }
-  .title-kicker { font-size: 9px; }
-  .title-tagline { font-size: 16px; margin: 12px 0 16px; }
-  .title-menu { width: 100%; max-width: 430px; }
   .title-btn { font-size: 17px; padding: 13px 15px; }
   .title-btn.small { font-size: 14px; padding: 10px 14px; }
-  .title-badges span { font-size: 12px; }
-  .title-note { font-size: 12px; }
   .title-screen .mini-btn { font-size: 12px; padding: 6px 9px; border-width: 1px; border-radius: 8px; }
   .intro-kicker { font-size: 9px; }
   .name-field input { width: 150px; }
@@ -671,7 +616,6 @@ canvas { image-rendering: pixelated; }
   .ending-mon { width: 92px; }
   .ending-stats div { min-width: 88px; padding: 6px 8px; }
   .help-layer { padding: 8px; }
-  .title-content { min-height: 82dvh; }
   .title-screen { min-height: 82dvh; }
 }
 
@@ -868,3 +812,44 @@ canvas { image-rendering: pixelated; }
   .opening-dots { gap: 3px; }
   .opening-dots span { width: 5px; height: 5px; }
 }
+
+/* FireRed item icons and Gym badges */
+.item-icon.rom { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .14); }
+.item-icon.rom img { width: 86%; height: 86%; object-fit: contain; image-rendering: pixelated; }
+.coin-dot.rom { background: none; border: none; border-radius: 0; display: inline-flex; align-items: center; justify-content: center; }
+.coin-dot.rom img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.shop-purse .coin-dot.rom { width: clamp(15px, 2.4cqw, 26px); height: clamp(15px, 2.4cqw, 26px); }
+
+/* FireRed / Ash Gray title flow: PRESS START, then the main menu. */
+.frt-start { position: absolute; inset: 0; z-index: 3; display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.frt-start:focus-visible { outline: 3px solid #ffd166; outline-offset: -6px; }
+.frt-start-hint {
+  position: absolute; top: 1.6%; right: 1.8%; padding: 3px 8px; border-radius: 999px;
+  background: rgba(12, 12, 22, .62); color: #f2f2f2; font-size: clamp(9px, .95cqw, 12px); letter-spacing: .02em;
+  pointer-events: none;
+}
+.frt-menu-wrap {
+  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(8px, 1.4cqw, 14px); padding: 4%; background: rgba(10, 10, 18, .66);
+}
+.frt-menu {
+  width: min(84%, 560px); display: flex; flex-direction: column; gap: clamp(4px, .7cqw, 8px);
+  padding: clamp(10px, 1.5cqw, 18px); background: #232733; border: 3px solid #f4f4f4; border-radius: 8px;
+  box-shadow: 0 0 0 3px #14161d, 0 18px 44px rgba(0, 0, 0, .6);
+}
+.frt-menu-title { margin: 0 0 4px; font-family: var(--pixel-font); font-size: clamp(8px, 1cqw, 12px); letter-spacing: .08em; color: #ffd166; }
+.frt-opt {
+  display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: .5em; text-align: left;
+  padding: clamp(6px, .9cqw, 10px) clamp(8px, 1.1cqw, 12px); border: 2px solid transparent; border-radius: 6px;
+  background: transparent; color: #f6f6f6; font: inherit; font-weight: 700; font-size: clamp(14px, 1.55cqw, 20px);
+  text-shadow: 0 2px 0 #0d1018; cursor: pointer;
+}
+.frt-opt small { grid-column: 2; font-size: .68em; font-weight: 600; color: #b9c2d0; }
+.frt-cursor { grid-row: 1 / span 2; color: #ff5a3c; opacity: 0; }
+.frt-opt.is-active { background: linear-gradient(#fbfbfb, #d9dde6); color: #1a2230; text-shadow: none; border-color: #ff5a3c; }
+.frt-opt.is-active small { color: #3c4657; }
+.frt-opt.is-active .frt-cursor { opacity: 1; color: #d81b1b; }
+.frt-menu-note { margin: 0; font-size: clamp(10px, 1cqw, 13px); color: #e6e9f2; opacity: .88; text-shadow: 0 1px 2px #000; }
+.badge-img { display: block; width: clamp(18px, 2.6cqw, 30px); height: auto; image-rendering: pixelated; }
+.seal-badge { width: 16px; height: 16px; margin-right: 2px; vertical-align: -3px; image-rendering: pixelated; filter: grayscale(1) brightness(.8); }
+.ending-seal.is-earned .seal-badge { filter: none; }

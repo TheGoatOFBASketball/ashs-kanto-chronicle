@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { EPISODES, GYMS, GYM_ORDER, SPECIES_LIST, elementColor } from '../game/data';
 import { bondOf, speciesOf } from '../game/logic';
 import { drawTitleScene } from '../game/scenes';
+import { badgeUrl } from '../game/gameArt';
 import type { GameRun } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 import { PixelSprite } from './PixelSprite';
@@ -45,7 +46,7 @@ export function EndingScreen({ run, audio, onKeepExploring, onTitle }: Props) {
       if (!alive) return;
       ctx.setTransform(2, 0, 0, 2, 0, 0);
       ctx.clearRect(0, 0, 480, 320);
-      drawTitleScene(ctx, t / 1000);
+      drawTitleScene(ctx, t / 1000, 'ending');
       raf = window.requestAnimationFrame(draw);
     };
     raf = window.requestAnimationFrame(draw);
@@ -81,7 +82,7 @@ export function EndingScreen({ run, audio, onKeepExploring, onTitle }: Props) {
         <div className="ending-seals">
           {GYM_ORDER.map((id) => (
             <span key={id} className={`ending-seal ${run.badges.includes(id) ? 'is-earned' : ''}`}>
-              {GYMS[id].badgeIcon} {GYMS[id].badge}
+              <img className="seal-badge" src={badgeUrl(id)} alt="" /> {GYMS[id].badge}
             </span>
           ))}
         </div>

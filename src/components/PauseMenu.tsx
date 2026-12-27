@@ -3,6 +3,7 @@ import { COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, SPECIES_LIST, 
 import { bondOf, bondTier, expToNext, speciesOf } from '../game/logic';
 import type { GameRun, ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
+import { artUrl, badgeUrl, itemKey } from '../game/gameArt';
 import { PixelSprite } from './PixelSprite';
 
 interface Props {
@@ -224,7 +225,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                   const item = ITEMS[id];
                   return (
                     <div key={id} className="menu-item">
-                      <div className={`item-icon item-${id}`} aria-hidden="true"><span /></div>
+                      <div className="item-icon rom" aria-hidden="true"><img src={artUrl(`items/${itemKey(id)}`)} alt="" /></div>
                       <div className="menu-item-main">
                         <div className="menu-item-top"><b>{item.name}</b><span>×{run.bag[id]}</span></div>
                         <p>{item.description}</p>
@@ -243,7 +244,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
               </div>
               <div className="menu-bag-side">
                 <div className="side-card purse-card">
-                  <span className="coin-dot" aria-hidden="true" />
+                  <span className="coin-dot rom" aria-hidden="true"><img src={artUrl('items/coin')} alt="" /></span>
                   <div><em>COIN PURSE</em><b>{run.coins.toLocaleString('en-US')}</b></div>
                 </div>
                 <div className="side-card">
@@ -322,7 +323,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                     const earned = run.badges.includes(id);
                     return (
                       <span key={id} className={`badge-slot ${earned ? 'is-earned' : ''}`} title={gym.badge}>
-                        <i aria-hidden="true">{gym.badgeIcon}</i>
+                        <i aria-hidden="true"><img className="badge-img" src={badgeUrl(id)} alt="" /></i>
                         <b>{gym.badge.replace(' Badge', '')}</b>
                         <em>{gym.name}</em>
                       </span>

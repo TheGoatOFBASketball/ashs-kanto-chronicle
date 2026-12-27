@@ -1,7 +1,9 @@
 /**
- * Original pixel-art people and overworld sprites for the Kanto Chronicle.
+ * Overworld people for the Kanto Chronicle. FireRed overworld sprites are used
+ * when they are loaded; the original pixel-art people stay as a fallback.
  * Creature sprites and the Poké Ball renderer live in ./creatures.
  */
+import { drawPersonSheet, personSheet } from './gameArt';
 
 export { SPRITES, drawCreature, drawPokeball } from './creatures';
 export type { DrawCreatureOptions, SpriteDef } from './creatures';
@@ -382,6 +384,11 @@ export function drawWorldPerson(
   look: string,
   opts: { moving?: boolean } = {},
 ): void {
+  const sheet = personSheet(look);
+  if (sheet) {
+    drawPersonSheet(ctx, sheet, tileX, tileY, dir, frame, Boolean(opts.moving));
+    return;
+  }
   const st = PERSON_STYLES[look] ?? PERSON_STYLES.player;
   const moving = Boolean(opts.moving) && frame !== 0;
   const f = moving ? frame : 0;

@@ -175,7 +175,8 @@ export default function App() {
       <footer className="app-footer">
         Pokémon: Ash's Kanto Chronicle is a free, non-commercial fan project. Pokémon and Pokémon character names are trademarks of
         Nintendo, Creatures Inc. and GAME FREAK inc. This project is not affiliated with, sponsored by, or endorsed by them. Its code,
-        maps, music and pixel art were made for this fan game.
+        maps, map tiles and music were made for this fan game. Creature, character, item and badge sprites come from Pokémon FireRed
+        Version.
       </footer>
     </div>
   );

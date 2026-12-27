@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { SPECIES_LIST, elementColor } from '../game/data';
 import { drawTitleScene } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
 import type { SaveSlotInfo } from '../game/logic';
@@ -14,7 +13,7 @@ interface Props {
   onNewGame: (playerName: string, slot: number) => void;
 }
 
-type Stage = 'title' | 'opening' | 'setup';
+type Stage = 'title' | 'menu' | 'opening' | 'setup';
 
 function slotSummary(info: SaveSlotInfo): string {
   if (!info.run) return 'Empty slot';
@@ -28,6 +27,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
   const [slot, setSlot] = useState(1);
   const [overwriteArmed, setOverwriteArmed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [menuIndex, setMenuIndex] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -74,6 +74,69 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
   const chosen = slots.find((s) => s.slot === slot);
   const occupied = Boolean(chosen?.run);
 
+  // FireRed-style main menu, shown after PRESS START.
+  const openMenu = () => {
+    if (stage !== 'title') return;
+    audio.unlock();
+    audio.confirm();
+    setMenuIndex(0);
+    setStage('menu');
+  };
+  const usedSlots = slots
+    .filter((s) => s.run)
+    .sort((a, b) => (a.slot === latestSlot ? -1 : b.slot === latestSlot ? 1 : a.slot - b.slot));
+  const menuOptions: Array<{ id: string; label: string; sub?: string; run: () => void }> = [
+    ...usedSlots.map((s) => ({
+      id: `slot-${s.slot}`,
+      label: `CONTINUE · SLOT ${s.slot}`,
+      sub: slotSummary(s),
+      run: () => continueSlot(s.slot),
+    })),
+    { id: 'new', label: 'NEW JOURNEY', sub: 'Wake up in Pallet Town with Pikachu', run: startNew },
+    {
+      id: 'help',
+      label: 'HOW TO PLAY',
+      sub: 'Controls, battle tips and saving',
+      run: () => { audio.unlock(); audio.ui(); setShowHelp(true); },
+    },
+  ];
+
+  // Title and menu keys: Enter / Space / Z confirm, arrows move the cursor, Esc goes back.
+  useEffect(() => {
+    if (stage !== 'title' && stage !== 'menu') return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const k = e.key;
+      if (stage === 'title') {
+        if (k === 'Enter' || k === ' ' || k === 'z' || k === 'Z') {
+          e.preventDefault();
+          openMenu();
+        }
+        return;
+      }
+      if (showHelp) return;
+      if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        audio.ui();
+        setMenuIndex((i) => (i - 1 + menuOptions.length) % menuOptions.length);
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        audio.ui();
+        setMenuIndex((i) => (i + 1) % menuOptions.length);
+      } else if (k === 'Enter' || k === ' ' || k === 'z' || k === 'Z') {
+        e.preventDefault();
+        menuOptions[menuIndex % menuOptions.length]?.run();
+      } else if (k === 'Escape' || k === 'x' || k === 'X' || k === 'Backspace') {
+        e.preventDefault();
+        audio.cancel();
+        setShowHelp(false);
+        setStage('title');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const selectSlot = (s: number) => {
     audio.unlock();
     audio.ui();
@@ -95,53 +158,34 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
   return (
     <div className="title-screen">
       <canvas ref={canvasRef} width={960} height={640} className="title-canvas" aria-hidden="true" />
-      <div className="title-shade" aria-hidden="true" />
 
       {stage === 'title' && (
-        <div className="title-content">
-          <div className="title-emblem" aria-hidden="true">
-            <span className="emblem-sun" />
-            <span className="emblem-ray r1" />
-            <span className="emblem-ray r2" />
-            <span className="emblem-ray r3" />
-            <span className="emblem-ray r4" />
-          </div>
-          <p className="title-kicker">A GEN-3 KANTO CHRONICLE</p>
-          <h1 className="game-logo">
-            <span className="logo-top">POKÉMON</span>
-            <span className="logo-bottom">ASH'S KANTO CHRONICLE</span>
-          </h1>
-          <p className="title-tagline">A stubborn Pikachu. Eight Gyms. One bond that bends the rules of battle.</p>
+        <button type="button" className="frt-start" onClick={openMenu} aria-label="Press Start to open the main menu">
+          <span className="frt-start-hint" aria-hidden="true">Enter, Space or click: PRESS START</span>
+        </button>
+      )}
 
-          <nav className="title-menu" aria-label="Main menu">
-            <button type="button" className="title-btn primary" onClick={startNew}>
-              <span className="btn-spark">▶</span> New Journey
-            </button>
-            {latestSlot !== null && (
-              <button type="button" className="title-btn" onClick={() => continueSlot(latestSlot)}>
-                <span className="btn-spark">◆</span> Continue · Slot {latestSlot}
-                <small>{slotSummary(slots.find((s) => s.slot === latestSlot) ?? { slot: latestSlot, run: null })}</small>
-              </button>
-            )}
-            {slots.filter((s) => s.run && s.slot !== latestSlot).map((s) => (
-              <button key={s.slot} type="button" className="title-btn" onClick={() => continueSlot(s.slot)}>
-                <span className="btn-spark">◆</span> Continue · Slot {s.slot}
-                <small>{slotSummary(s)}</small>
+      {stage === 'menu' && (
+        <div className="frt-menu-wrap">
+          <div className="frt-menu" role="menu" aria-label="Main menu">
+            <p className="frt-menu-title">MAIN MENU</p>
+            {menuOptions.map((o, i) => (
+              <button
+                key={o.id}
+                type="button"
+                role="menuitem"
+                className={`frt-opt ${i === menuIndex ? 'is-active' : ''}`}
+                onMouseEnter={() => setMenuIndex(i)}
+                onFocus={() => setMenuIndex(i)}
+                onClick={o.run}
+              >
+                <span className="frt-cursor" aria-hidden="true">▶</span>
+                <span className="frt-opt-main">{o.label}</span>
+                {o.sub && <small>{o.sub}</small>}
               </button>
             ))}
-            <button type="button" className="title-btn ghost" onClick={() => { audio.unlock(); audio.ui(); setShowHelp((v) => !v); }}>
-              <span className="btn-spark">?</span> How to Play
-            </button>
-          </nav>
-
-          <p className="title-note">Three save slots. The game saves when you enter a new area, heal, shop or finish a battle.</p>
-
-          <div className="title-badges">
-            <span>{SPECIES_LIST.length} Pokémon</span>
-            <span>16 Kanto maps</span>
-            <span>8 Gym badges</span>
-            <span>3 save slots</span>
           </div>
+          <p className="frt-menu-note">↑ ↓ choose · Enter / Z select · Esc back</p>
         </div>
       )}
 

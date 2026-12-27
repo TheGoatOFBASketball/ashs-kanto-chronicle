@@ -77,6 +77,11 @@ export class TileSheet {
     this.lookup.set(sig, idx);
     return idx;
   }
+
+  /** Reads the 8x8 RGBA pixels of the tile stored at sheet position (sx, sy). */
+  readTile(sx: number, sy: number): Uint8ClampedArray {
+    return this.ctx.getImageData(sx, sy, HARD_TILE, HARD_TILE).data;
+  }
 }
 
 export interface MetatileDef {

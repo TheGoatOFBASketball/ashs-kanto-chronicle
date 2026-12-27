@@ -480,7 +480,6 @@ export interface GymDef {
   city: string;
   type: Element;
   badge: string;
-  badgeIcon: string;
   episode: string;
   reward: number;
   team: Array<{ species: string; level: number }>;
@@ -492,7 +491,7 @@ export interface GymDef {
 
 export const GYMS: Record<string, GymDef> = {
   brock: {
-    id: 'brock', name: 'Brock', city: 'Pewter City', type: 'Rock', badge: 'Boulder Badge', badgeIcon: '⛰',
+    id: 'brock', name: 'Brock', city: 'Pewter City', type: 'Rock', badge: 'Boulder Badge',
     episode: 'ep04', reward: 600,
     team: [{ species: 'geodude', level: 10 }, { species: 'onix', level: 12 }],
     signature: { name: 'Granite Wall', atHpPct: 0.5, quote: 'Brock\'s Onix digs in behind a wall of stone! Its defense rose sharply!', foeBoosts: { def: 2 } },
@@ -507,7 +506,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Brock: A true bond can change the rules of a battle. Keep training, Ash.',
   },
   misty: {
-    id: 'misty', name: 'Misty', city: 'Cerulean City', type: 'Water', badge: 'Cascade Badge', badgeIcon: '💧',
+    id: 'misty', name: 'Misty', city: 'Cerulean City', type: 'Water', badge: 'Cascade Badge',
     episode: 'ep07', reward: 900,
     team: [{ species: 'staryu', level: 15 }, { species: 'starmie', level: 17 }],
     signature: { name: 'Counter Shield', atHpPct: 0.5, quote: 'Misty\'s Starmie spins into a Counter Shield! Its speed rose sharply!', foeBoosts: { spd: 2 } },
@@ -522,7 +521,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Misty: You can now use the Counter Shield tactic in battle. Go show it off!',
   },
   surge: {
-    id: 'surge', name: 'Lt. Surge', city: 'Vermilion City', type: 'Electric', badge: 'Thunder Badge', badgeIcon: '⚡',
+    id: 'surge', name: 'Lt. Surge', city: 'Vermilion City', type: 'Electric', badge: 'Thunder Badge',
     episode: 'ep09', reward: 1200,
     team: [{ species: 'voltorb', level: 18 }, { species: 'magnemite', level: 18 }, { species: 'raichu', level: 20 }],
     signature: { name: '10,000 Volts', atHpPct: 0.5, quote: 'Lt. Surge\'s Raichu gets pumped up with 10,000 volts! Its attack rose sharply!', foeBoosts: { atk: 2 } },
@@ -537,7 +536,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Lt. Surge: Fast-Switch Momentum is yours now. Swap partners and keep the foe on their toes!',
   },
   erika: {
-    id: 'erika', name: 'Erika', city: 'Celadon City', type: 'Grass', badge: 'Rainbow Badge', badgeIcon: '🌈',
+    id: 'erika', name: 'Erika', city: 'Celadon City', type: 'Grass', badge: 'Rainbow Badge',
     episode: 'ep12', reward: 1600,
     team: [{ species: 'oddish', level: 21 }, { species: 'gloom', level: 23 }, { species: 'gloom', level: 24 }],
     signature: { name: 'Petal Veil', atHpPct: 0.5, quote: 'Erika\'s Gloom releases a sweet, dizzying pollen! Its defense rose and it recovered some HP!', foeBoosts: { def: 1 }, healPct: 0.25 },
@@ -552,7 +551,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Erika: The Game Corner hides a secret door. I hope you will be careful in there.',
   },
   koga: {
-    id: 'koga', name: 'Koga', city: 'Fuchsia City', type: 'Poison', badge: 'Soul Badge', badgeIcon: '☠',
+    id: 'koga', name: 'Koga', city: 'Fuchsia City', type: 'Poison', badge: 'Soul Badge',
     episode: 'ep17', reward: 1900,
     team: [{ species: 'koffing', level: 28 }, { species: 'golbat', level: 29 }, { species: 'weezing', level: 30 }],
     signature: { name: 'Smoke Screen', atHpPct: 0.5, quote: 'Koga\'s Weezing fills the air with thick smoke! Its defense rose sharply!', foeBoosts: { def: 2 }, playerDrops: { spd: 1 } },
@@ -567,7 +566,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Koga: Strike from the shadows, and never let the foe read your next move.',
   },
   sabrina: {
-    id: 'sabrina', name: 'Sabrina', city: 'Saffron City', type: 'Psychic', badge: 'Marsh Badge', badgeIcon: '🔮',
+    id: 'sabrina', name: 'Sabrina', city: 'Saffron City', type: 'Psychic', badge: 'Marsh Badge',
     episode: 'ep16', reward: 2200,
     team: [{ species: 'abra', level: 32 }, { species: 'alakazam', level: 34 }],
     signature: { name: 'Future Sight', atHpPct: 0.5, quote: 'Sabrina\'s Alakazam sees every move before it happens! Its speed rose sharply!', foeBoosts: { spd: 2 } },
@@ -582,7 +581,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Sabrina: I see a volcano island in your future. And after it, the Indigo Plateau.',
   },
   blaine: {
-    id: 'blaine', name: 'Blaine', city: 'Cinnabar Island', type: 'Fire', badge: 'Volcano Badge', badgeIcon: '🔥',
+    id: 'blaine', name: 'Blaine', city: 'Cinnabar Island', type: 'Fire', badge: 'Volcano Badge',
     episode: 'ep18', reward: 2500,
     team: [{ species: 'growlithe', level: 36 }, { species: 'ponyta', level: 36 }, { species: 'arcanine', level: 38 }],
     signature: { name: 'Blaze', atHpPct: 0.5, quote: 'Blaine\'s Arcanine roars and blazes bright! Its attack rose sharply!', foeBoosts: { atk: 2 } },
@@ -597,7 +596,7 @@ export const GYMS: Record<string, GymDef> = {
     doneLine: 'Blaine: The Viridian Gym has opened its doors at last. Go claim that eighth badge!',
   },
   giovanni: {
-    id: 'giovanni', name: 'Giovanni', city: 'Viridian City', type: 'Ground', badge: 'Earth Badge', badgeIcon: '🌍',
+    id: 'giovanni', name: 'Giovanni', city: 'Viridian City', type: 'Ground', badge: 'Earth Badge',
     episode: 'ep19', reward: 3000,
     team: [{ species: 'sandslash', level: 40 }, { species: 'graveler', level: 40 }, { species: 'onix', level: 42 }],
     signature: { name: 'Ground Zero', atHpPct: 0.5, quote: 'Giovanni\'s Onix charges through solid rock! Its defense rose sharply!', foeBoosts: { def: 2 }, playerDrops: { spd: 1 } },

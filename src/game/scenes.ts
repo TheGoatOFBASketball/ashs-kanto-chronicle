@@ -1,4 +1,5 @@
 import { drawCreature, drawPerson } from './pixels';
+import { artImg, drawMon, drawPersonSheet, monImg, personSheet } from './gameArt';
 import { fill, hash, mixColor, VIEW_H, VIEW_W } from './tiles';
 
 function platform(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, fillA: string, edge: string, inner?: string): void {
@@ -257,10 +258,120 @@ export function drawBattleBackground(ctx: CanvasRenderingContext2D, bg: 'field' 
 /* TITLE SCENE                                                         */
 /* ------------------------------------------------------------------ */
 
-export function drawTitleScene(ctx: CanvasRenderingContext2D, time: number): void {
+/**
+ * Ash Gray title screen (FireRed layout): the ROM's logo, Ash and Pikachu box art, the
+ * copyright layer with a blinking PRESS START, and the rising flame sprites on top.
+ */
+function drawAshGrayTitle(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  time: number,
+  bg: HTMLImageElement,
+  flames: HTMLImageElement,
+  logo: HTMLImageElement | null,
+  press: HTMLImageElement | null,
+): void {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(bg, 0, 0, w, h);
+  if (logo && press) {
+    // FireRed's title logo uses a lighten effect (BLDY 13) while the screen runs.
+    ctx.drawImage(logo, 0, 0, w, 192);
+    ctx.drawImage(press, 0, 0, w, h);
+  }
+  // Flame sprites: 22 slots, each looping from the bottom edge upward. Frames 0..7 of the
+  // 16x160 strip are the warm yellow-to-orange fire (frames 8..9 are teal embers).
+  for (let i = 0; i < 22; i += 1) {
+    const period = 1.45 + ((i * 7) % 5) * 0.2;
+    const u = (time / period + i * 0.381) % 1;
+    if (u > 0.94) continue;
+    const x = (((i * 53) % 240) + Math.round(Math.sin(time * 2.3 + i * 1.7) * 3)) * 2;
+    const y = Math.round((134 - u * 44 + ((i % 3) - 1) * 3) * 2);
+    const frame = Math.min(7, Math.floor(u * 9.4));
+    ctx.drawImage(flames, 0, frame * 16, 16, 16, x, y, 32, 32);
+  }
+}
+
+/** FireRed title backdrop: dark sky, Charizard box art and the scrolling flame tiles. */
+function drawFireRedTitle(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, boxArt: HTMLImageElement, flames: HTMLImageElement): void {
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#05081a');
+  sky.addColorStop(0.55, '#0e1436');
+  sky.addColorStop(1, '#1a1230');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Warm glow behind the box art.
+  const glow = ctx.createRadialGradient(362, 176, 8, 362, 176, 190);
+  glow.addColorStop(0, 'rgba(255, 120, 40, 0.34)');
+  glow.addColorStop(0.5, 'rgba(255, 90, 30, 0.12)');
+  glow.addColorStop(1, 'rgba(255, 90, 30, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+
+  // Flame tiles: 15 columns of 32 px, each its own phase of the 16x160 strip. Only the
+  // bright top rows (pale yellow to orange) are shown; each column bobs to flicker.
+  const bandTop = 264;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, bandTop, w, h - bandTop);
+  ctx.clip();
+  ctx.imageSmoothingEnabled = false;
+  // Warm backlight so the flame gaps glow instead of showing plain sky.
+  const ember = ctx.createLinearGradient(0, bandTop - 8, 0, h);
+  ember.addColorStop(0, 'rgba(255, 96, 24, 0)');
+  ember.addColorStop(0.35, 'rgba(255, 96, 24, 0.42)');
+  ember.addColorStop(1, 'rgba(140, 30, 8, 0.5)');
+  ctx.fillStyle = ember;
+  ctx.fillRect(0, bandTop - 8, w, h - bandTop + 8);
+  // One shared vertical offset: the strip repeats seamlessly across the screen and the
+  // whole wall of fire swells up and down through the bright part (source rows 0..100).
+  const colW = 32;
+  const off = 28 + 28 * Math.sin(time * 1.6);
+  for (let i = 0; i * colW < w; i += 1) {
+    ctx.drawImage(flames, 0, 0, 16, 160, i * colW, bandTop - off * 2, colW, 320);
+  }
+  // Blend the top of the fire into the sky.
+  const fadeTop = ctx.createLinearGradient(0, bandTop, 0, bandTop + 14);
+  fadeTop.addColorStop(0, 'rgba(15, 18, 48, 1)');
+  fadeTop.addColorStop(1, 'rgba(15, 18, 48, 0)');
+  ctx.fillStyle = fadeTop;
+  ctx.fillRect(0, bandTop, w, 14);
+  // Darken the bottom so the hint text and pills stay readable.
+  const fadeBottom = ctx.createLinearGradient(0, 292, 0, h);
+  fadeBottom.addColorStop(0, 'rgba(6, 8, 22, 0)');
+  fadeBottom.addColorStop(0.5, 'rgba(6, 8, 22, 0.5)');
+  fadeBottom.addColorStop(1, 'rgba(6, 8, 22, 0.72)');
+  ctx.fillStyle = fadeBottom;
+  ctx.fillRect(0, 292, w, h - 292);
+  ctx.restore();
+
+  // Box art Charizard, breathing in place over the flames.
+  const float = Math.sin(time * 1.6) * 3;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(boxArt, 256, 66 + float, 111 * 2, 100 * 2);
+}
+
+export function drawTitleScene(ctx: CanvasRenderingContext2D, time: number, variant: 'title' | 'ending' = 'title'): void {
   const w = VIEW_W;
   const h = VIEW_H;
+  const flames = artImg('title/flames');
+  const agBg = artImg('title/ag-bg');
+  if (agBg && flames) {
+    const logo = artImg('title/ag-logo');
+    const press = artImg(Math.floor(time / 0.5) % 2 === 0 ? 'title/ag-press-on' : 'title/ag-press-off');
+    // The ending reuses the backdrop and fire, without the logo or copyright layer.
+    if (variant === 'ending' || !logo || !press) drawAshGrayTitle(ctx, w, h, time, agBg, flames, null, null);
+    else drawAshGrayTitle(ctx, w, h, time, agBg, flames, logo, press);
+    return;
+  }
+  const boxArt = artImg('title/boxart');
+  if (boxArt && flames) {
+    drawFireRedTitle(ctx, w, h, time, boxArt, flames);
+    return;
+  }
 
+  // Hand-drawn dawn overlook (only shown while the FireRed title art loads).
   // Dawn sky bands.
   const sky = ['#111334', '#1b1a4c', '#2c2266', '#4a2c7c', '#773a86', '#a84b80', '#dc6670', '#f5906b', '#ffc07c'];
   const skyH = 208;
@@ -443,10 +554,19 @@ export function drawTitleScene(ctx: CanvasRenderingContext2D, time: number): voi
   ctx.ellipse(300, 306, 24, 7, 0, 0, Math.PI * 2);
   ctx.ellipse(430, 306, 27, 7, 0, 0, Math.PI * 2);
   ctx.fill();
-  drawCreature(ctx, 'pikachu', 298, 306 + bounce, 4, { shadow: false });
-  drawCreature(ctx, 'bulbasaur', 430, 307 - bounce * 0.7, 4, { flip: true, shadow: false });
-  drawCreature(ctx, 'pidgey', 388, 309 + bounce * 0.5, 3, { flip: true, shadow: false });
-  drawPerson(ctx, 338, 242, 'up', 0, 'player', { scale: 2 });
+  // FireRed sprites on the overlook (the pixel-grid drawings stay as a fallback while they load).
+  const redSheet = personSheet('player');
+  if (monImg('pikachu', 'front') && monImg('bulbasaur', 'front') && monImg('pidgey', 'front')) {
+    drawMon(ctx, 'pikachu', 'front', 298, 306 + bounce, 1.2);
+    drawMon(ctx, 'bulbasaur', 'front', 430, 307 - bounce * 0.7, 1.2, { flip: true });
+    drawMon(ctx, 'pidgey', 'front', 388, 309 + bounce * 0.5, 1.4, { flip: true });
+  } else {
+    drawCreature(ctx, 'pikachu', 298, 306 + bounce, 4, { shadow: false });
+    drawCreature(ctx, 'bulbasaur', 430, 307 - bounce * 0.7, 4, { flip: true, shadow: false });
+    drawCreature(ctx, 'pidgey', 388, 309 + bounce * 0.5, 3, { flip: true, shadow: false });
+  }
+  if (redSheet) drawPersonSheet(ctx, redSheet, 354, 304, 'up', 0, false, 2);
+  else drawPerson(ctx, 338, 242, 'up', 0, 'player', { scale: 2 });
 
   // Foreground foliage corners for depth.
   for (let i = 0; i < 7; i += 1) fill(ctx, i * 10, 306 - i * 4, 16, 20 + i * 4, '#163f44');

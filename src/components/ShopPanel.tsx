@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ITEMS, ITEM_ORDER } from '../game/data';
+import { artUrl, itemKey } from '../game/gameArt';
 import type { Bag, ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 
@@ -37,7 +38,7 @@ export function ShopPanel({ title, coins, bag, audio, onBuy, onClose }: Props) {
         </div>
 
         <div className="shop-purse">
-          <span className="coin-dot" aria-hidden="true" />
+          <span className="coin-dot rom" aria-hidden="true"><img src={artUrl('items/coin')} alt="" /></span>
           <span>YOUR COINS</span>
           <b>{coins.toLocaleString('en-US')}</b>
         </div>
@@ -50,7 +51,7 @@ export function ShopPanel({ title, coins, bag, audio, onBuy, onClose }: Props) {
             const canAfford = coins >= item.price;
             return (
               <div key={id} className="shop-item">
-                <div className={`item-icon item-${id}`} aria-hidden="true"><span /></div>
+                <div className="item-icon rom" aria-hidden="true"><img src={artUrl(`items/${itemKey(id)}`)} alt="" /></div>
                 <div className="shop-item-main">
                   <div className="shop-item-top">
                     <b>{item.name}</b>

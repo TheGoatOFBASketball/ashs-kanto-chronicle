@@ -18,6 +18,7 @@ import {
   typeMultiplier,
 } from '../game/logic';
 import { drawCreature, drawPokeball } from '../game/pixels';
+import { artImg, drawItemIcon, drawMon } from '../game/gameArt';
 import { drawBattleBackground } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
 import type { Bag, BattleOutcome, BattleSetup, Creature, ItemId, MoveDef, Stages, TacticId } from '../game/types';
@@ -1186,7 +1187,9 @@ export function BattleView(props: Props) {
       ctx.setTransform(2, 0, 0, 2, 0, 0);
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, 480, 320);
-      drawBattleBackground(ctx, st.setup.background, t / 1000);
+      const terrain = artImg(`battle/${st.setup.background}`);
+      if (terrain) ctx.drawImage(terrain, 0, 0, 480, 320);
+      else drawBattleBackground(ctx, st.setup.background, t / 1000);
 
       const mount = mountRef.current;
       const intro = t - mount;
@@ -1211,11 +1214,12 @@ export function BattleView(props: Props) {
         const lungeAge = t - fx.enemyLungeAt;
         const lunge = lungeAge >= 0 && lungeAge < 190 ? Math.sin((lungeAge / 190) * Math.PI) : 0;
         const slide = enemyEnter * 220;
-        drawCreature(ctx, foe.speciesId, 335 + slide + shake + lunge * 24, 150 + lunge * 16, 6, {
-          flash,
-          flip: false,
-          shadow: true,
-        });
+        const ex = 335 + slide + shake + lunge * 24;
+        const ey = 150 + lunge * 16;
+        // FireRed front sprite (64x64 at 2x, like the handheld screen); the pixel grid is the fallback while it loads.
+        if (!drawMon(ctx, foe.speciesId, 'front', ex, ey, 2, { flash, shadow: true })) {
+          drawCreature(ctx, foe.speciesId, ex, ey, 6, { flash, flip: false, shadow: true });
+        }
       }
 
       // Ally sprite (with Counter Shield ring while active).
@@ -1244,11 +1248,10 @@ export function BattleView(props: Props) {
           ctx.stroke();
           ctx.restore();
         }
-        drawCreature(ctx, me.speciesId, ax, ay, scale, {
-          flash,
-          flip: true,
-          shadow: true,
-        });
+        // FireRed back sprite for the player's Pokémon.
+        if (!drawMon(ctx, me.speciesId, 'back', ax, ay, 2, { flash, shadow: true })) {
+          drawCreature(ctx, me.speciesId, ax, ay, scale, { flash, flip: true, shadow: true });
+        }
       }
 
       // Poké Ball flight and wobble.
@@ -1263,7 +1266,7 @@ export function BattleView(props: Props) {
             ctx.beginPath();
             ctx.arc(x - 6, y + 4, 12, 0, Math.PI * 2);
             ctx.fill();
-            drawPokeball(ctx, x, y, 10, p * 9);
+            if (!drawItemIcon(ctx, 'orb', x, y, 24, p * 9)) drawPokeball(ctx, x, y, 10, p * 9);
           } else {
             const wobbleAt = [650, 920, 1190];
             let rot = 0;
@@ -1280,7 +1283,7 @@ export function BattleView(props: Props) {
               ctx.arc(335, 126, 18 + p * 26, 0, Math.PI * 2);
               ctx.fill();
             } else {
-              drawPokeball(ctx, 335, 130, 11, rot);
+              if (!drawItemIcon(ctx, 'orb', 335, 130, 26, rot)) drawPokeball(ctx, 335, 130, 11, rot);
               if (ball.success && bt >= 1200) {
                 const sp = clamp((bt - 1200) / 280, 0, 1);
                 ctx.strokeStyle = `rgba(255, 228, 120, ${1 - sp})`;
