@@ -21,7 +21,7 @@ import { drawCreature, drawPokeball } from '../game/pixels';
 import { artImg, drawItemIcon, drawMon } from '../game/gameArt';
 import { drawBattleBackground } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
-import type { Bag, BattleOutcome, BattleSetup, Creature, ItemId, MoveDef, Stages, TacticId } from '../game/types';
+import type { Bag, BattleOutcome, BattleSetup, Creature, GameOptions, ItemId, MoveDef, Stages, TacticId } from '../game/types';
 import { PixelSprite } from './PixelSprite';
 
 interface Props {
@@ -34,6 +34,8 @@ interface Props {
   caught: string[];
   /** Number of badges earned so far; gates the Field Tactics. */
   badgeCount: number;
+  /** Rules chosen in Options (Exp. Share, move split, Fairy matchups). */
+  options: GameOptions;
   audio: AudioEngine;
   onFinish: (outcome: BattleOutcome) => void;
 }
@@ -83,6 +85,8 @@ interface BState {
   switchMomentum: boolean;
   hangOnUsed: boolean;
   foeSignatureDone: boolean;
+  /** Party indexes that have been on the field this battle (they earn full battle EXP). */
+  participants: number[];
 }
 
 interface Focus {
@@ -133,10 +137,10 @@ function isRockOrGround(defender: Creature): boolean {
   return sp.element === 'Rock' || sp.element === 'Ground' || sp.secondary === 'Rock' || sp.secondary === 'Ground';
 }
 
-/** Effective type multiplier, including the Aim for the Horn tactic. */
-function effectiveMultiplier(moveType: MoveDef['type'], defender: Creature, hornActive: boolean): number {
+/** Effective type multiplier, including the Aim for the Horn tactic and the optional Fairy chart. */
+function effectiveMultiplier(moveType: MoveDef['type'], defender: Creature, hornActive: boolean, fairyMatchups: boolean): number {
   if (hornActive && moveType === 'Electric' && isRockOrGround(defender)) return 2;
-  return typeMultiplier(moveType, speciesOf(defender));
+  return typeMultiplier(moveType, speciesOf(defender), fairyMatchups);
 }
 
 function calcDamage(
@@ -147,12 +151,17 @@ function calcDamage(
   defStage: number,
   crit: boolean,
   hornActive: boolean,
+  fairyMatchups: boolean,
+  special: boolean,
 ): { damage: number; eff: number } {
   if (move.power <= 0) return { damage: 0, eff: 1 };
-  const eff = effectiveMultiplier(move.type, defender, hornActive);
+  const eff = effectiveMultiplier(move.type, defender, hornActive, fairyMatchups);
   if (eff <= 0) return { damage: 0, eff: 0 };
-  const atk = attacker.atk * stageMult(atkStage);
-  const def = defender.def * stageMult(defStage);
+  // With the modern move split on, special moves use Sp. Atk and Sp. Def. Otherwise every move is physical.
+  const attackStat = special ? attacker.spAtk ?? attacker.atk : attacker.atk;
+  const defenceStat = special ? defender.spDef ?? defender.def : defender.def;
+  const atk = attackStat * stageMult(atkStage);
+  const def = defenceStat * stageMult(defStage);
   const base = Math.floor((((2 * attacker.level) / 5 + 2) * move.power * atk) / def / 50) + 2;
   const stab = speciesOf(attacker).element === move.type ? 1.25 : 1;
   const critMult = crit ? 1.5 : 1;
@@ -160,7 +169,7 @@ function calcDamage(
   return { damage: Math.max(1, Math.floor(base * stab * eff * critMult * rand)), eff };
 }
 
-function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targetStages: Stages): MoveDef {
+function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targetStages: Stages, fairyMatchups: boolean): MoveDef {
   const usable = findUsableMoves(foe);
   if (usable.length === 0) return STRUGGLE;
   let best: MoveDef = MOVES[usable[0].inst.id];
@@ -169,7 +178,7 @@ function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targe
     const move = MOVES[inst.id];
     let score: number;
     if (move.power > 0) {
-      score = move.power * typeMultiplier(move.type, speciesOf(target)) * (0.75 + Math.random() * 0.5);
+      score = move.power * typeMultiplier(move.type, speciesOf(target), fairyMatchups) * (0.75 + Math.random() * 0.5);
       if (speciesOf(foe).element === move.type) score *= 1.15;
     } else if (move.effect?.kind === 'heal') {
       score = foe.hp < foe.maxHp * 0.45 ? 90 : 8;
@@ -193,10 +202,12 @@ function initialState(props: Props): BState {
   const opp = props.setup.opponentParty.map(cloneCreature);
   const seen = new Set(props.seen);
   for (const o of opp) seen.add(o.speciesId);
+  const activeIndex = firstAliveIndex(party);
   return {
     setup: props.setup,
     party,
-    activeIndex: firstAliveIndex(party),
+    activeIndex,
+    participants: [activeIndex],
     box: props.box.map(cloneCreature),
     opp,
     oppIndex: 0,
@@ -333,7 +344,7 @@ export function BattleView(props: Props) {
       const healed = Math.min(foe.maxHp - foe.hp, Math.floor(foe.maxHp * sig.healPct));
       if (healed > 0) {
         foe.hp += healed;
-        audio.heal();
+        audio.useItem();
         await say(`${foeName} recovered ${healed} HP!`, 800);
       }
     }
@@ -383,7 +394,7 @@ export function BattleView(props: Props) {
       if (effect.kind === 'heal') {
         const healed = Math.min(attacker.maxHp - attacker.hp, Math.floor(attacker.maxHp * (effect.amount ?? 0.4)));
         attacker.hp += healed;
-        if (side === 'player') audio.heal();
+        if (side === 'player') audio.useItem();
         force();
         if (healed > 0) await say(`${attLabel} recovered ${healed} HP!`, 750);
         else await say(`${attLabel} is already at full health!`, 700);
@@ -400,7 +411,10 @@ export function BattleView(props: Props) {
         await say(`${owner}'s ${statName} won't go any ${delta > 0 ? 'higher' : 'lower'}!`, 700);
       } else {
         targetStages[effect.kind] = next;
-        if (side === 'player') audio.ui();
+        if (side === 'player') {
+          if (delta > 0) audio.statUp();
+          else audio.statDown();
+        }
         force();
         await say(`${owner}'s ${statName} ${delta > 0 ? 'rose' : 'fell'}${Math.abs(delta) > 1 ? ' sharply' : ''}!`, 750);
       }
@@ -410,7 +424,17 @@ export function BattleView(props: Props) {
     // Damaging moves.
     const critChance = 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0);
     const crit = Math.random() < critChance;
-    const { damage, eff } = calcDamage(attacker, defender, move, atkStages.atk, defStages.def, crit, hornActive);
+    const { damage, eff } = calcDamage(
+      attacker,
+      defender,
+      move,
+      atkStages.atk,
+      defStages.def,
+      crit,
+      hornActive,
+      props.options.fairyMatchups,
+      props.options.physicalSpecialSplit && move.category === 'special',
+    );
 
     if (eff <= 0) {
       await say(`It doesn't affect ${defLabel}...`, 800);
@@ -442,7 +466,7 @@ export function BattleView(props: Props) {
     audio.hit(hungOn || eff > 1 || crit);
     await pause(260);
     if (crit) await say('A critical hit!', 480);
-    if (eff > 1) await say(hornActive && move.type === 'Electric' && typeMultiplier(move.type, speciesOf(defender)) <= 1 ? 'Aim for the Horn! It is super effective!' : "It's super effective!", 520);
+    if (eff > 1) await say(hornActive && move.type === 'Electric' && typeMultiplier(move.type, speciesOf(defender), props.options.fairyMatchups) <= 1 ? 'Aim for the Horn! It is super effective!' : "It's super effective!", 520);
     else if (eff < 1) await say("It's not very effective...", 500);
     else if (!crit) await pause(140);
 
@@ -458,7 +482,7 @@ export function BattleView(props: Props) {
       const drained = Math.min(attacker.maxHp - attacker.hp, Math.max(1, Math.floor(finalDamage * (move.effect.amount ?? 0.5))));
       if (drained > 0) {
         attacker.hp += drained;
-        if (side === 'player') audio.heal();
+        if (side === 'player') audio.useItem();
         force();
         await say(`${attLabel} drained ${drained} HP!`, 650);
       }
@@ -524,7 +548,7 @@ export function BattleView(props: Props) {
     st.phase = 'busy';
     st.busy = true;
     force();
-    audio.victory();
+    audio.victory(st.setup.isGym ? 'gym' : st.setup.kind === 'wild' ? 'wild' : 'trainer');
     await say('You won the battle!', 900);
     const active = st.party[st.activeIndex];
     let totalExp = 0;
@@ -533,14 +557,25 @@ export function BattleView(props: Props) {
       totalExp += Math.floor(sp.expYield * fallen.level * 0.45 * (st.setup.kind === 'trainer' ? 1.5 : 1));
     }
     if (totalExp > 0) {
-      const benchExp = Math.floor(totalExp * 0.25);
       const msgs: string[] = [];
       const activeMsgs = awardExp(active, totalExp);
       msgs.push(...activeMsgs);
-      st.party.forEach((c, i) => {
-        if (i === st.activeIndex) return;
-        msgs.push(...awardExp(c, benchExp));
-      });
+      // Exp. Share is off by default (Options): then only the Pokémon that battled gain EXP.
+      const battlers = new Set(st.participants.filter((i) => i !== st.activeIndex));
+      const receivers = new Set<number>(battlers);
+      if (props.options.expShare) {
+        st.party.forEach((c, i) => {
+          if (i !== st.activeIndex && c.hp > 0) receivers.add(i);
+        });
+      }
+      let shared = false;
+      for (const i of receivers) {
+        const c = st.party[i];
+        if (!c || c.hp <= 0) continue;
+        if (!battlers.has(i)) shared = true;
+        msgs.push(...awardExp(c, Math.floor(totalExp * (battlers.has(i) ? 0.5 : 0.25))));
+      }
+      if (shared) msgs.push('Exp. Share spread EXP to the whole party!');
       for (const msg of msgs) {
         if (msg.includes('grew to')) audio.levelUp();
         force();
@@ -593,7 +628,7 @@ export function BattleView(props: Props) {
       await handleOppFaint();
       return;
     }
-    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages);
+    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages, props.options.fairyMatchups);
     await executeMove('foe', foeMove.id);
     if (me.hp <= 0) {
       await handlePlayerFaint();
@@ -619,7 +654,7 @@ export function BattleView(props: Props) {
     const me = st.party[st.activeIndex];
     const foe = st.opp[st.oppIndex];
     const myMove: MoveDef = moveIndex >= 0 ? MOVES[me.moves[moveIndex].id] : STRUGGLE;
-    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages);
+    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages, props.options.fairyMatchups);
 
     const myPriority = myMove.priority ?? 0;
     const foePriority = foeMove.priority ?? 0;
@@ -777,6 +812,7 @@ export function BattleView(props: Props) {
       st.busy = true;
       st.phase = 'busy';
       st.activeIndex = index;
+      if (!st.participants.includes(index)) st.participants.push(index);
       st.message = `Go! ${speciesOf(target).name}!`;
       force();
       await pause(650);
@@ -790,6 +826,7 @@ export function BattleView(props: Props) {
     force();
     await pause(500);
     st.activeIndex = index;
+    if (!st.participants.includes(index)) st.participants.push(index);
 
     if (st.switchMomentum) {
       st.switchMomentum = false;
@@ -851,7 +888,7 @@ export function BattleView(props: Props) {
       st.bag[itemId] -= 1;
       const healed = Math.min(amount, me.maxHp - me.hp);
       me.hp += healed;
-      audio.heal();
+      audio.useItem();
       await say(`You used a ${item.name}. ${speciesOf(me).name} recovered ${healed} HP!`, 950);
       await enemyFreeHit();
       return;
@@ -873,7 +910,7 @@ export function BattleView(props: Props) {
     st.bag[itemId] -= 1;
     const target = st.party[fallen];
     target.hp = Math.max(1, Math.floor(target.maxHp / 2));
-    audio.heal();
+    audio.useItem();
     force();
     await say(`You used a ${item.name}. ${speciesOf(target).name} woke up!`, 1000);
     await enemyFreeHit();
@@ -1024,13 +1061,10 @@ export function BattleView(props: Props) {
   };
 
   const activateMenu = (i: number) => {
-    const st = b();
     if (i === 0) openFight();
     else if (i === 1) openBag();
     else if (i === 2) openParty();
-    else if (i === 3) openTactic();
-    else if (i === 4) void tryRun();
-    else if (st.phase === 'menu') force();
+    else if (i === 3) void tryRun();
   };
 
   const confirmAction = () => {
@@ -1066,6 +1100,15 @@ export function BattleView(props: Props) {
     const isRight = k === 'arrowright' || k === 'd';
     const isConfirm = k === 'z' || k === 'enter' || k === ' ';
     const isCancel = k === 'x' || k === 'escape' || k === 'backspace';
+    // T opens the Field Tactics list from the command box or the move list.
+    if (k === 't') {
+      if (st.phase === 'menu' || st.phase === 'fight') {
+        e.preventDefault();
+        if (st.phase === 'fight') toMenu();
+        openTactic();
+      }
+      return;
+    }
     if (!isUp && !isDown && !isLeft && !isRight && !isConfirm && !isCancel) return;
     if (st.phase === 'menu' || st.phase === 'fight' || st.phase === 'party' || st.phase === 'tactic') {
       if (isCancel) {
@@ -1080,7 +1123,7 @@ export function BattleView(props: Props) {
       e.preventDefault();
       const dir = isUp ? 'up' : isDown ? 'down' : isLeft ? 'left' : isRight ? 'right' : null;
       if (dir) {
-        if (st.phase === 'menu') moveGrid(dir, 'menu', 3, 5);
+        if (st.phase === 'menu') moveGrid(dir, 'menu', 2, 4);
         else if (st.phase === 'fight') {
           if (usableMoves().length === 0) return;
           moveGrid(dir, 'moves', 2, usableMoves().length);
@@ -1334,68 +1377,70 @@ export function BattleView(props: Props) {
   // Chips show only what is still active: Horn aim lasts the battle, the shield has turns, momentum lasts until the switch.
   const tacticUsedLabel = st.tacticUsed === 'horn' ? 'HORN AIM' : st.switchMomentum ? 'MOMENTUM' : null;
 
-  const menuLabels: Array<{ label: string; sub?: string; disabled?: boolean }> = [
-    { label: 'FIGHT' },
-    { label: 'BAG' },
-    { label: 'PARTY' },
-    { label: 'TACTIC', sub: st.tacticUsed ? 'used' : 'field' },
-    { label: 'RUN' },
-  ];
+  const menuLabels = ['FIGHT', 'BAG', 'POKéMON', 'RUN'];
+  const options = props.options;
+  const splitOn = options.physicalSpecialSplit;
+  const showStatus = Boolean(tacticUsedLabel || st.counterTurnsLeft > 0 || st.switchMomentum || hangReady || me.hp <= 0);
 
   return (
     <div className="battle-view" aria-label="Battle screen">
       <canvas ref={canvasRef} width={960} height={640} className="battle-canvas" aria-hidden="true" />
       <div className="battle-ui">
-        {/* Enemy status plate */}
+        {/* Enemy status plate: name, level and HP bar, like FireRed. */}
         <div className="battle-plate enemy-plate">
           <div className="plate-head">
             <span className="plate-name">{foeSpecies.name}</span>
-            <span className="plate-level">Lv.{foe.level}</span>
+            <span className="plate-level">Lv{foe.level}</span>
           </div>
-          <div className="plate-tags">
-            <span className="type-chip" style={{ background: elementColor(foeSpecies.element) }}>{foeSpecies.element}</span>
-            {foeSpecies.secondary && (
-              <span className="type-chip" style={{ background: elementColor(foeSpecies.secondary) }}>{foeSpecies.secondary}</span>
-            )}
-            {st.setup.kind === 'trainer' && (
-              <span className="foe-party-count">
-                {st.opp.map((c, i) => (
-                  <i key={i} className={i === st.oppIndex ? 'is-active' : c.hp > 0 ? 'is-alive' : 'is-fainted'} />
-                ))}
-              </span>
-            )}
+          <div className="hp-row">
+            <span className="hp-label">HP</span>
+            <div className="hp-track" aria-label={`${foeSpecies.name} HP`}>
+              <div className={`hp-fill ${hpClass(foeHpPct)}`} style={{ width: `${foeHpPct}%` }} />
+            </div>
           </div>
-          <div className="hp-track" aria-label={`${foeSpecies.name} HP`}>
-            <div className={`hp-fill ${hpClass(foeHpPct)}`} style={{ width: `${foeHpPct}%` }} />
-          </div>
+          {st.setup.kind === 'trainer' && (
+            <span className="foe-party-count" aria-label="Foe team">
+              {st.opp.map((c, i) => (
+                <i key={i} className={i === st.oppIndex ? 'is-active' : c.hp > 0 ? 'is-alive' : 'is-fainted'} />
+              ))}
+            </span>
+          )}
         </div>
 
-        {/* Ally status plate */}
-        <div className="battle-plate ally-plate">
-          <div className="plate-head">
-            <span className="plate-name">{mySpecies.name}</span>
-            <span className="plate-level">Lv.{me.level}</span>
-          </div>
-          <div className="plate-tags">
-            <span className="type-chip" style={{ background: elementColor(mySpecies.element) }}>{mySpecies.element}</span>
-            {mySpecies.secondary && (
-              <span className="type-chip" style={{ background: elementColor(mySpecies.secondary) }}>{mySpecies.secondary}</span>
-            )}
-            <span className={`bond-chip ${hangReady ? 'is-clutch' : ''}`} title="Partner bond">♥ Bond {bond}</span>
-            {tacticUsedLabel && <span className="status-chip is-tactic">{tacticUsedLabel}</span>}
-            {st.counterTurnsLeft > 0 && <span className="status-chip is-tactic">SHIELD {st.counterTurnsLeft}</span>}
-            {st.switchMomentum && <span className="status-chip is-tactic">SWITCH +1</span>}
-            {me.hp <= 0 && <span className="status-chip">FAINTED</span>}
-          </div>
-          <div className="hp-track" aria-label={`${mySpecies.name} HP`}>
-            <div className={`hp-fill ${hpClass(hpPct)}`} style={{ width: `${hpPct}%` }} />
-          </div>
-          <div className="hp-numbers">
-            <span>HP</span>
-            <b>{me.hp}</b> / {me.maxHp}
-          </div>
-          <div className="exp-track" aria-label="Experience to next level">
-            <div className="exp-fill" style={{ width: `${expPct}%` }} />
+        {/* Player status plate: name, level, HP bar, numeric HP and EXP bar. */}
+        <div className="ally-plate-wrap">
+          {showStatus && (
+            <div className="battle-status" aria-label="Active battle effects">
+              {hangReady && <span className="bond-chip is-clutch" title="Partner bond">♥ BOND HANG ON</span>}
+              {tacticUsedLabel && <span className="status-chip is-tactic">{tacticUsedLabel}</span>}
+              {st.counterTurnsLeft > 0 && <span className="status-chip is-tactic">SHIELD {st.counterTurnsLeft}</span>}
+              {st.switchMomentum && <span className="status-chip is-tactic">SWITCH +1</span>}
+              {me.hp <= 0 && <span className="status-chip">FAINTED</span>}
+            </div>
+          )}
+          <div className="battle-plate ally-plate">
+            <div className="plate-head">
+              <span className="plate-name">{mySpecies.name}</span>
+              <span className="plate-level">Lv{me.level}</span>
+            </div>
+            <div className="hp-row">
+              <span className="hp-label">HP</span>
+              <div className="hp-track" aria-label={`${mySpecies.name} HP`}>
+                <div className={`hp-fill ${hpClass(hpPct)}`} style={{ width: `${hpPct}%` }} />
+              </div>
+            </div>
+            <div className="hp-numbers">
+              <span>HP</span>
+              <b>{me.hp}</b>
+              <span className="hp-sep">/</span>
+              {me.maxHp}
+            </div>
+            <div className="exp-row">
+              <span className="exp-label">EXP</span>
+              <div className="exp-track" aria-label="Experience to next level">
+                <div className="exp-fill" style={{ width: `${expPct}%` }} />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1404,23 +1449,36 @@ export function BattleView(props: Props) {
           <div className={`battle-box ${st.phase === 'menu' || st.phase === 'fight' || st.phase === 'bag' || st.phase === 'tactic' ? 'with-menu' : ''}`}>
             {st.phase === 'menu' && (
               <>
-                <div className="battle-prompt">{st.notice || st.message}</div>
-                <div className="action-grid five" role="group" aria-label="Battle actions">
-                  {menuLabels.map((m, i) => (
-                    <button
-                      key={m.label}
-                      type="button"
-                      className={`battle-btn action-btn ${focus.menu === i ? 'is-focus' : ''} ${m.disabled ? 'is-empty' : ''}`}
-                      onMouseEnter={() => setMenuFocus(i)}
-                      onClick={() => {
-                        audio.ui();
-                        activateMenu(i);
-                      }}
-                    >
-                      {m.label}
-                      {m.sub && <small className="action-sub">{m.sub}</small>}
-                    </button>
-                  ))}
+                <div className="battle-prompt">
+                  <span className="battle-prompt-text">{st.notice || st.message}</span>
+                  <span className="battle-prompt-hint">Z: Select · T: Tactic · X: Back</span>
+                </div>
+                <div className="command-box">
+                  <button
+                    type="button"
+                    className={`tactic-tab ${st.tacticUsed ? 'is-used' : ''}`}
+                    onClick={() => { audio.ui(); openTactic(); }}
+                    title="Field Tactics (T)"
+                  >
+                    TACTIC <small>T</small>{st.tacticUsed ? ' ✓' : ''}
+                  </button>
+                  <div className="action-grid" role="group" aria-label="Battle actions">
+                    {menuLabels.map((label, i) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className={`battle-btn action-btn ${focus.menu === i ? 'is-focus' : ''}`}
+                        onMouseEnter={() => setMenuFocus(i)}
+                        onClick={() => {
+                          audio.ui();
+                          activateMenu(i);
+                        }}
+                      >
+                        <span className="cursor" aria-hidden="true">▶</span>
+                        <span className="action-label">{label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </>
             )}
@@ -1434,6 +1492,7 @@ export function BattleView(props: Props) {
                       className="battle-btn move-btn is-focus"
                       onClick={() => void playerUseMove(-1)}
                     >
+                      <span className="cursor" aria-hidden="true">▶</span>
                       <span className="move-name">Struggle</span>
                       <span className="move-pp">No PP left</span>
                     </button>
@@ -1451,8 +1510,8 @@ export function BattleView(props: Props) {
                             void playerUseMove(u.index);
                           }}
                         >
+                          <span className="cursor" aria-hidden="true">▶</span>
                           <span className="move-name">{mv.name}</span>
-                          <span className={`move-type-dot type-${mv.type.toLowerCase()}`} aria-hidden="true" />
                           <span className="move-pp">PP {u.inst.pp}/{u.inst.maxPp}</span>
                         </button>
                       );
@@ -1462,14 +1521,25 @@ export function BattleView(props: Props) {
                 <div className="battle-info">
                   <div className="info-row">
                     <span className="type-chip" style={{ background: elementColor(curMove.type) }}>{curMove.type}</span>
+                    {splitOn && curMove.power > 0 && (
+                      <span className="info-stat">{curMove.category === 'special' ? 'SPECIAL' : 'PHYSICAL'}</span>
+                    )}
                     <span className="info-stat">PWR {curMove.power > 0 ? curMove.power : '—'}</span>
                     <span className="info-stat">ACC {curMove.accuracy}</span>
                     {st.tacticUsed === 'horn' && curMove.type === 'Electric' && (
                       <span className="info-stat info-tactic">HORN AIM +</span>
                     )}
                   </div>
+                  <div className="info-row info-foe">
+                    <span className="info-foe-label">FOE</span>
+                    <span className="type-chip" style={{ background: elementColor(foeSpecies.element) }}>{foeSpecies.element}</span>
+                    {foeSpecies.secondary && (
+                      <span className="type-chip" style={{ background: elementColor(foeSpecies.secondary) }}>{foeSpecies.secondary}</span>
+                    )}
+                    <span className={`bond-chip ${hangReady ? 'is-clutch' : ''}`} title="Partner bond">♥ Bond {bond}</span>
+                  </div>
                   <p className="info-desc">{curMove.description}</p>
-                  <div className="info-hint">Z / Enter: choose · X / Esc: back</div>
+                  <div className="info-hint">Z / Enter: choose · X / Esc: back · T: Tactic</div>
                 </div>
               </>
             )}

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './game/audio';
 import { BOND_START_PARTNER } from './game/data';
-import { createCreature, listSaveSlots, loadRun, saveRun, type SaveSlotInfo } from './game/logic';
+import { createCreature, listSaveSlots, loadRun, saveRun, saveRecency, type SaveSlotInfo } from './game/logic';
 import { START_POSITION } from './game/maps';
-import type { GameRun } from './game/types';
+import { DEFAULT_OPTIONS, SAVE_VERSION, type GameRun } from './game/types';
 import { Adventure } from './components/Adventure';
 import { EndingScreen } from './components/EndingScreen';
+import { IntroFilm } from './components/IntroFilm';
 import { TitleScreen } from './components/TitleScreen';
 
-type Screen = 'title' | 'adventure' | 'ending';
+type Screen = 'intro' | 'title' | 'adventure' | 'ending';
 
 const summaryOf = (run: GameRun): string =>
   `${run.playerName} · ${run.party.length} Pokémon · ${run.badges?.length ?? 0}/8 badges${run.ended ? ' · Champion' : ''}`;
@@ -18,7 +19,8 @@ export default function App() {
   if (!audioRef.current) audioRef.current = new AudioEngine();
   const audio = audioRef.current;
 
-  const [screen, setScreen] = useState<Screen>('title');
+  // The Gengar vs. Nidorino film plays first, before the title screen.
+  const [screen, setScreen] = useState<Screen>('intro');
   const [run, setRun] = useState<GameRun | null>(null);
   const [slots, setSlots] = useState<SaveSlotInfo[]>(() => listSaveSlots());
   const [muted, setMuted] = useState(audio.muted);
@@ -29,10 +31,10 @@ export default function App() {
     return next;
   }, []);
 
+  // The screen effect below is the only place that starts the title theme.
   useEffect(() => {
     refreshSlots();
-    audio.playMusic('title');
-  }, [audio, refreshSlots]);
+  }, [refreshSlots]);
 
   useEffect(() => {
     if (screen === 'title') audio.playMusic('title');
@@ -47,8 +49,9 @@ export default function App() {
 
   const handleNewGame = (playerName: string, slot: number) => {
     const partner = createCreature('pikachu', 7, { bond: BOND_START_PARTNER });
+    const now = Date.now();
     const fresh: GameRun = {
-      version: 2,
+      version: SAVE_VERSION,
       slot,
       playerName,
       rivalName: 'Gary',
@@ -76,7 +79,9 @@ export default function App() {
       playSeconds: 0,
       wins: 0,
       turns: 0,
-      startedAt: Date.now(),
+      startedAt: now,
+      lastSavedAt: now,
+      options: { ...DEFAULT_OPTIONS },
     };
     saveRun(fresh);
     refreshSlots();
@@ -106,7 +111,7 @@ export default function App() {
     saveRun(finalRun);
     setRun(finalRun);
     setSlots(listSaveSlots());
-    audio.playMusic('title');
+    // EndingScreen starts the title theme itself; playing it here as well would restart it.
     setScreen('ending');
   };
 
@@ -120,7 +125,7 @@ export default function App() {
 
   const latest = slots
     .filter((s): s is { slot: number; run: GameRun } => Boolean(s.run))
-    .sort((a, b) => (b.run.startedAt ?? 0) - (a.run.startedAt ?? 0))[0];
+    .sort((a, b) => saveRecency(b.run) - saveRecency(a.run))[0];
 
   return (
     <div className="app-shell">
@@ -148,6 +153,7 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        {screen === 'intro' && <IntroFilm audio={audio} onFinish={() => setScreen('title')} />}
         {screen === 'title' && (
           <TitleScreen
             audio={audio}
@@ -175,8 +181,8 @@ export default function App() {
       <footer className="app-footer">
         Pokémon: Ash's Kanto Chronicle is a free, non-commercial fan project. Pokémon and Pokémon character names are trademarks of
         Nintendo, Creatures Inc. and GAME FREAK inc. This project is not affiliated with, sponsored by, or endorsed by them. Its code,
-        maps, map tiles and music were made for this fan game. Creature, character, item and badge sprites come from Pokémon FireRed
-        Version.
+        maps and map tiles were made for this fan game. Music, sound effects, creature, character, item and badge sprites come from
+        Pokémon FireRed Version.
       </footer>
     </div>
   );

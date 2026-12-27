@@ -707,141 +707,101 @@ export function drawWorldPerson(
 /* ------------------------------------------------------------------ */
 
 /**
- * Pikachu walks behind Ash, Ash Gray style. FireRed has no overworld walking
- * frames for Pikachu, so the sprite is drawn here in the FireRed overworld
- * style: 16 px wide, 20 px tall (rows 0..19), feet on the bottom of the tile,
- * four directions, and three frames: standing pose plus two walk steps.
+ * Pikachu walks behind Ash, Ash Gray style. Its standing poses are the real
+ * FireRed overworld Pikachu from the ROM: a 16x16 one-tile sprite with front
+ * (down), back (up) and left frames, in the ROM's own palette. Right mirrors
+ * left. FireRed has no walking frames for it, so the two walk steps for each
+ * direction are drawn here in the same pixel style: in the front and back
+ * views one foot lifts while the other stays planted, and in the side view
+ * the feet take a short stride.
  * Each frame is pixel art: rows of 16 characters, '.' = clear.
  */
 const PIKA_COL: Record<string, string> = {
-  k: '#2a1c14', // outline
-  y: '#f8d030', // yellow body
-  Y: '#fce88a', // light yellow
-  o: '#d9a21b', // yellow shade
-  b: '#9a6428', // brown tail base and back stripes
-  B: '#3a2814', // ear tips
-  r: '#e8482c', // red cheeks
+  K: '#000000', // ear tips, eyes, feet
+  k: '#4a3131', // outline
+  y: '#ffde4a', // yellow body
+  o: '#d5ac20', // gold shade
+  s: '#836200', // dark olive shade
+  r: '#ee7341', // red cheeks
   w: '#ffffff', // eye shine
 };
 
-// Front view (down). Rows 0..16 are shared; rows 17..19 are the feet.
+// The rows above the feet are shared by a pose's three frames; the two bottom
+// rows are the feet. Front view (down).
 const PIKA_DOWN_TOP = [
-  '..kk........kk..',
-  '.kBBk......kBBk.',
-  '.kByk......kyBk.',
-  '..kyyk....kyyk..',
-  '..kyyykkkkyyyk..',
-  '.kyyyyyyyyyyyyk.',
-  '.kyywkyyyywkyyk.',
-  '.kyykkyyyykkyyk.',
-  '.krryyyyyyyyrrk.',
-  '.krryyykkyyyrrk.',
-  '..kyyyyyyyyyyk..',
-  '..kyyyyyyyyyyk..',
-  '...kyyyyyyyyk...',
-  '...kyyyyyyyyk...',
-  '...koyyyyyyok...',
-  '...kyyyyyyyyk...',
-  '...kkyyyyyykk...',
+  '................',
+  '................',
+  '..KKK.......KKK.',
+  '..KKyssooossyKK.',
+  '...KyyyyyyyyyK..',
+  '...ksyyyyyyysk..',
+  '.ksssywyyywys...',
+  '.kykrrKyKyKrrk..',
+  '.kokrrysysyrrk..',
+  '.ksosyyyyyyysos.',
+  '.kkoooyyyyyoook.',
+  '..koosysosysook.',
+  '..ksoossossoosk.',
+  '...KssooooossK..',
+];
+const PIKA_DOWN_FEET: string[][] = [
+  ['...KoosssssooK..', '....KK.....KK...'],
+  ['...KKKsssssooK..', '...........KK...'],
+  ['...KoosssssKKK..', '....KK..........'],
 ];
 
-// Back view (up): no face, two brown stripes across the back.
+// Back view (up): no face, tail and back stripes show.
 const PIKA_UP_TOP = [
-  '..kk........kk..',
-  '.kBBk......kBBk.',
-  '.kByk......kyBk.',
-  '..kyyk....kyyk..',
-  '..kyyykkkkyyyk..',
-  '.kyyyyyyyyyyyyk.',
-  '.kyyyyyyyyyyyyk.',
-  '.kyyyyyyyyyyyyk.',
-  '.koyyyyyyyyyyok.',
-  '.koyyyyyyyyyyok.',
-  '..kyyyyyyyyyyk..',
-  '...kyyyyyyyyk...',
-  '...kybbbbbbyk...',
-  '...kyyyyyyyyk...',
-  '...kybbbbbbyk...',
-  '...kyyyyyyyyk...',
-  '...kkyyyyyykk...',
+  '................',
+  '................',
+  '.KKK.......KKK..',
+  '.KKyssooossyKK..',
+  '..KyyyyyyyyyK...',
+  '...syyyyyyys....',
+  '..koyyyyyssssss.',
+  '..kyyyyyysyyyyk.',
+  '..kyyyyyysooook.',
+  '.soosyykssooook.',
+  '.kooosskoooKKKK.',
+  '.koosoKksooKok..',
+  '.ksoosKssKKKsk..',
+  '..KsooKsKKosK...',
+];
+const PIKA_UP_FEET: string[][] = [
+  ['..KsssKKKsssK...', '...KK.....KK....'],
+  ['..KKKsKKKsssK...', '..........KK....'],
+  ['..KsssKKKsKKK...', '...KK...........'],
 ];
 
-// Side view (left; the right view is this one mirrored). Rows 0..16 are shared.
+// Side view (left; the right view is this one mirrored).
 const PIKA_LEFT_TOP = [
-  '.......kk.......',
-  '......kBBk.kk...',
-  '......kBBkkBBk..',
-  '.....kbyykkbyk..',
-  '....kyyyyyyyk...',
-  '...kyyyyyyyyk...',
-  '..kywkyyyyyyk...',
-  '..kykkyyyyyyk...',
-  '.krryyyyyyyyk...',
-  '.krryyyyyyyyk...',
-  '..kyyyyyyyyyk...',
-  '...kyyyyyyyk....',
-  '...kyyyyyyyk....',
-  '...kyyyyyyyk....',
-  '...koyyyyyok....',
-  '...kyyyyyyyk....',
-  '...kkyyyyykk....',
+  '................',
+  '................',
+  '.......sskKKK...',
+  '....sssyyKKK....',
+  '..ssyyyyyoK.....',
+  '.soyyyyyssk.....',
+  '.sywyyyyyok.ssss',
+  'KyyKrryyyooksyyk',
+  'kyyyrryyooskkook',
+  '.kyyyyyoossokook',
+  '..kksooooooskokk',
+  '..kyyyoooosskok.',
+  '...kkooooookKsk.',
+  '.....ksooooKsk..',
+];
+const PIKA_LEFT_FEET: string[][] = [
+  ['.....kooosKKKk..', '......KKKK......'],
+  ['.....kooosKKKk..', '....KK..KK......'],
+  ['.....kooosKKKk..', '......KK..KK....'],
 ];
 
-// Feet for the standing pose (0) and the two walk steps (1, 2).
-const PIKA_FEET_FRONT: string[][] = [
-  ['...kyyk..kyyk...', '..kyyyk..kyyyk..', '..kkkkk..kkkkk..'],
-  ['...kyyk..kyyyk..', '...kkkk..kyyyk..', '.........kkkkk..'],
-  ['..kyyyk..kyyk...', '..kyyyk..kkkk...', '..kkkkk.........'],
-];
-const PIKA_FEET_SIDE: string[][] = [
-  ['...kyyk.kyyk....', '..kyyyk.kyyyk...', '..kkkkk.kkkkk...'],
-  ['..kyyyk..kyyk...', '..kyyyk..kkkk...', '..kkkkk.........'],
-  ['...kyyk..kyyyk..', '...kkkk..kyyyk..', '.........kkkkk..'],
-];
-
-// Zigzag tail (lightning-bolt shape) drawn over the back and side views.
-const PIKA_TAIL = [
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '............kkk.',
-  '...........kyyyk',
-  '...........kyyyk',
-  '..........kyyyk.',
-  '..........kyyyk.',
-  '.........kyyyk..',
-  '.........kyyk...',
-  '..........kkk...',
-  '..........kbk...',
-  '.........kbbbk..',
-  '.........kbbbk..',
-  '................',
-  '................',
-  '................',
-];
-
-const pikaFrameSet = (top: string[], feet: string[][], tail: boolean): string[][] =>
-  feet.map((legs) => {
-    const rows = [...top, ...legs];
-    if (!tail) return rows;
-    return rows.map((row, r) => {
-      const t = PIKA_TAIL[r] ?? '';
-      let out = '';
-      for (let c = 0; c < 16; c += 1) {
-        const tc = t[c] ?? '.';
-        out += tc !== '.' ? tc : row[c] ?? '.';
-      }
-      return out;
-    });
-  });
+const pikaFrames = (top: string[], feet: string[][]): string[][] => feet.map((legs) => [...top, ...legs]);
 
 const PIKA_FRAMES: Record<'down' | 'up' | 'left', string[][]> = {
-  down: pikaFrameSet(PIKA_DOWN_TOP, PIKA_FEET_FRONT, false),
-  up: pikaFrameSet(PIKA_UP_TOP, PIKA_FEET_FRONT, true),
-  left: pikaFrameSet(PIKA_LEFT_TOP, PIKA_FEET_SIDE, true),
+  down: pikaFrames(PIKA_DOWN_TOP, PIKA_DOWN_FEET),
+  up: pikaFrames(PIKA_UP_TOP, PIKA_UP_FEET),
+  left: pikaFrames(PIKA_LEFT_TOP, PIKA_LEFT_FEET),
 };
 
 /**
@@ -863,10 +823,9 @@ export function drawWorldPikachu(
   const lift = Math.round(opts.lift ?? 0);
   const art = (dir === 'right' ? PIKA_FRAMES.left : PIKA_FRAMES[dir])[Math.max(0, Math.min(2, frame))] ?? PIKA_FRAMES.down[0];
 
-  // Soft shadow on the tile floor.
+  // Soft shadow on the tile floor, under the feet.
   ctx.fillStyle = 'rgba(20, 20, 44, 0.24)';
-  ctx.fillRect(x0 + 3, y0 + 15, 10, 1);
-  ctx.fillRect(x0 + 5, y0 + 16, 6, 1);
+  ctx.fillRect(x0 + 4, y0 + 15, 9, 1);
 
   ctx.save();
   if (dir === 'right') {
@@ -875,7 +834,7 @@ export function drawWorldPikachu(
   } else {
     ctx.translate(x0, 0);
   }
-  const oy = y0 - 4 - lift;
+  const oy = y0 - lift;
   for (let r = 0; r < art.length; r += 1) {
     const row = art[r];
     let c = 0;

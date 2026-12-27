@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, SPECIES_LIST, elementColor } from '../game/data';
 import { bondOf, bondTier, expToNext, speciesOf } from '../game/logic';
-import type { GameRun, ItemId } from '../game/types';
+import { DEFAULT_OPTIONS, type GameOptions, type GameRun, type ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 import { artUrl, badgeUrl, itemKey } from '../game/gameArt';
 import { PixelSprite } from './PixelSprite';
@@ -19,9 +19,10 @@ interface Props {
   onEquip: (cap: string, jacket: string) => void;
   onReplayGym: (gymId: string) => void;
   onWithdraw: (uid: string) => string;
+  onToggleOption: (key: keyof GameOptions, value: boolean) => void;
 }
 
-type Tab = 'party' | 'bag' | 'episodes' | 'trainer' | 'dex';
+type Tab = 'party' | 'bag' | 'episodes' | 'trainer' | 'dex' | 'options';
 
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'party', label: 'Party', icon: '❖' },
@@ -29,6 +30,14 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'episodes', label: 'Episodes', icon: '▶' },
   { id: 'trainer', label: 'Trainer Card', icon: '★' },
   { id: 'dex', label: 'Kanto Dex', icon: '◉' },
+  { id: 'options', label: 'Options', icon: '⚙' },
+];
+
+/** Modern battle rules: off by default so the core game plays like FireRed. */
+const OPTION_DEFS: Array<{ key: keyof GameOptions; name: string; description: string }> = [
+  { key: 'expShare', name: 'Party Exp. Share', description: 'All healthy party Pokémon gain EXP from a win. Off: only Pokémon that battled gain EXP.' },
+  { key: 'physicalSpecialSplit', name: 'Gen 4+ move split', description: 'Special moves use Sp. Atk and Sp. Def. Off: every move uses Attack and Defense, like a simple classic rule set.' },
+  { key: 'fairyMatchups', name: 'Fairy matchups', description: 'Fairy moves use the modern type chart: strong against Dragon and Fighting, resisted by Fire and Poison.' },
 ];
 
 const hpClass = (pct: number) => (pct > 50 ? 'hp-green' : pct > 20 ? 'hp-yellow' : 'hp-red');
@@ -43,9 +52,10 @@ function formatTime(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw }: Props) {
+export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw, onToggleOption }: Props) {
   const [tab, setTab] = useState<Tab>('party');
   const [notice, setNotice] = useState('');
+  const options: GameOptions = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   const [dexSel, setDexSel] = useState<string>(run.party[0]?.speciesId ?? 'pikachu');
   const selectedSpecies = SPECIES_LIST.find((s) => s.id === dexSel) ?? SPECIES_LIST[0];
   const seen = new Set(run.seen);
@@ -151,6 +161,12 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                           <span className={`bond-chip ${bondOf(c) >= 80 ? 'is-clutch' : ''}`} title={tier.perks.join(' · ')}>♥ Bond {bondOf(c)} · {tier.label}</span>
                           <span className="mon-stat">ATK {c.atk}</span>
                           <span className="mon-stat">DEF {c.def}</span>
+                          {options.physicalSpecialSplit && (
+                            <>
+                              <span className="mon-stat">SP.ATK {c.spAtk ?? c.atk}</span>
+                              <span className="mon-stat">SP.DEF {c.spDef ?? c.def}</span>
+                            </>
+                          )}
                           <span className="mon-stat">SPD {c.spd}</span>
                         </div>
                         <div className="hp-track small"><div className={`hp-fill ${hpClass(pct)}`} style={{ width: `${pct}%` }} /></div>
@@ -456,6 +472,53 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                   </>
                 )}
                 <div className="dex-legend"><span>● Caught</span><span>◐ Seen</span><span>○ Unknown</span></div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'options' && (
+            <div className="menu-options">
+              <div className="options-list">
+                {OPTION_DEFS.map((o) => {
+                  const on = options[o.key];
+                  return (
+                    <div key={o.key} className={`option-row ${on ? 'is-on' : ''}`}>
+                      <div className="option-text">
+                        <b>{o.name}</b>
+                        <p>{o.description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={on}
+                        aria-label={`${o.name}: ${on ? 'On' : 'Off'}`}
+                        className={`option-switch ${on ? 'is-on' : ''}`}
+                        onClick={() => {
+                          audio.ui();
+                          onToggleOption(o.key, !on);
+                          setNotice(`${o.name}: ${on ? 'Off' : 'On'}.`);
+                        }}
+                      >
+                        <span className="option-switch-track" aria-hidden="true"><i /></span>
+                        <b>{on ? 'ON' : 'OFF'}</b>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="menu-options-side">
+                <div className="side-card">
+                  <h4>Classic by default</h4>
+                  <p>Every option starts off, so battles play like classic FireRed. Your choices save with this journey and load with it on any device.</p>
+                </div>
+                <div className="side-card">
+                  <h4>Party Exp. Share</h4>
+                  <p>When on, every healthy party Pokémon gets EXP after a win. Pokémon that battled still earn the most.</p>
+                </div>
+                <div className="side-card">
+                  <h4>Move split and Fairy</h4>
+                  <p>With the move split on, special moves use Sp. Atk and Sp. Def. The battle screen shows PHYSICAL or SPECIAL on each move and prints Sp. Atk and Sp. Def on this Party tab.</p>
+                </div>
               </div>
             </div>
           )}

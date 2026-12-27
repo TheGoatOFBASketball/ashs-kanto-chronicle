@@ -1,90 +1,112 @@
 import { MUTE_KEY } from './types';
+import type { MapMusic } from './types';
 
-export type TrackName = 'title' | 'town' | 'route' | 'city' | 'battle';
+export type TrackName = 'title' | 'battleWild' | 'battleTrainer' | 'battleGym' | MapMusic;
 
-interface Track {
-  bpm: number;
-  lead: Array<number | null>;
-  bass: number[];
-  drums?: boolean;
+type MusicKey = `music/${string}`;
+
+type FanfareKey =
+  | 'fanfare/heal'
+  | 'fanfare/level-up'
+  | 'fanfare/item'
+  | 'fanfare/evolved'
+  | 'fanfare/too-bad'
+  | 'fanfare/victory-wild'
+  | 'fanfare/victory-trainer'
+  | 'fanfare/victory-gym'
+  | 'fanfare/caught';
+
+type SfxKey =
+  | 'sfx/use-item'
+  | 'sfx/select'
+  | 'sfx/wall-hit'
+  | 'sfx/ledge'
+  | 'sfx/hit'
+  | 'sfx/hit-strong'
+  | 'sfx/ball-open'
+  | 'sfx/faint'
+  | 'sfx/ball'
+  | 'sfx/failure'
+  | 'sfx/save'
+  | 'sfx/ball-throw'
+  | 'sfx/battle-start'
+  | 'sfx/cry'
+  | 'sfx/ball-click'
+  | 'sfx/shop'
+  | 'sfx/stat-up'
+  | 'sfx/stat-down';
+
+interface MusicDef {
+  /** File name under assets/audio. */
+  key: MusicKey;
+  /** Seconds of intro before the loop point (0 = the whole track loops). */
+  loopStart: number;
+}
+
+const FILES = import.meta.glob('../assets/audio/**/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const urls: Record<string, string> = {};
+for (const [path, url] of Object.entries(FILES)) {
+  urls[path.replace('../assets/audio/', '').replace(/\.ogg$/, '')] = url;
 }
 
 /**
- * Original chiptune loops and sound effects generated with the Web Audio API.
- * No external audio files are used.
+ * Looping background music. Every track was rendered from the Pokémon FireRed
+ * (GBA) ROM with its own sound engine, so the melodies and instruments are the
+ * real game's. loopStart is the end of the intro measured from the ROM render.
  */
-const TRACKS: Record<TrackName, Track> = {
-  title: {
-    bpm: 96,
-    lead: [
-      72, null, 76, null, 79, null, 84, null,
-      81, null, 79, null, 76, null, 72, null,
-      74, null, 77, null, 81, null, 84, null,
-      81, null, 79, null, 77, null, 74, null,
-      72, null, 76, null, 79, null, 84, null,
-      86, null, 84, null, 81, null, 79, null,
-      77, null, 81, null, 84, null, 81, null,
-      79, null, 77, null, 76, null, 72, null,
-    ],
-    bass: [41, 41, 48, 48, 45, 45, 41, 41, 38, 38, 45, 45, 41, 41, 43, 43, 41, 41, 48, 48, 45, 45, 43, 43, 38, 38, 45, 45, 41, 41, 41, 41],
-  },
-  town: {
-    bpm: 108,
-    lead: [
-      76, null, 79, 84, 83, 79, 76, null,
-      74, 76, 79, 81, 79, null, 76, 74,
-      72, null, 76, 79, 84, 83, 79, 76,
-      77, 79, 81, 79, 76, 74, 72, null,
-    ],
-    bass: [36, 36, 43, 43, 41, 41, 43, 43, 45, 45, 43, 43, 41, 41, 36, 36],
-    drums: false,
-  },
-  route: {
-    bpm: 128,
-    lead: [
-      74, 78, 81, 86, 85, 81, 78, 74,
-      76, 78, 81, 83, 81, 78, 76, 73,
-      74, 78, 81, 86, 88, 86, 85, 81,
-      83, 81, 78, 76, 78, 81, 86, null,
-    ],
-    bass: [38, 38, 45, 45, 40, 40, 45, 45, 43, 43, 50, 50, 45, 45, 50, 50],
-    drums: true,
-  },
-  city: {
-    bpm: 112,
-    lead: [
-      79, 83, 86, 83, 84, 83, 79, 74,
-      76, 79, 83, 86, 84, 83, 79, null,
-      81, 83, 86, 88, 86, 84, 83, 79,
-      78, 79, 81, 83, 86, 83, 79, null,
-    ],
-    bass: [43, 43, 50, 50, 45, 45, 50, 50, 41, 41, 48, 48, 43, 43, 47, 47],
-    drums: false,
-  },
-  battle: {
-    bpm: 152,
-    lead: [
-      69, 72, 76, 72, 69, 72, 76, 79,
-      77, 76, 72, 69, 67, 69, 72, 74,
-      69, 72, 76, 81, 79, 76, 74, 72,
-      69, 67, 64, 67, 69, 72, 76, null,
-    ],
-    bass: [33, 33, 33, 33, 29, 29, 33, 33, 31, 31, 31, 31, 28, 28, 31, 31],
-    drums: true,
-  },
+const MUSIC: Record<TrackName, MusicDef> = {
+  title: { key: 'music/title', loopStart: 3.8676 },
+  pallet: { key: 'music/pallet', loopStart: 0 },
+  route1: { key: 'music/route1', loopStart: 0.2847 },
+  route24: { key: 'music/route24', loopStart: 0.5023 },
+  route3: { key: 'music/route3', loopStart: 5.1065 },
+  forest: { key: 'music/forest', loopStart: 0.2511 },
+  pewter: { key: 'music/pewter', loopStart: 0.4855 },
+  cerulean: { key: 'music/cerulean', loopStart: 2.0092 },
+  vermilion: { key: 'music/vermilion', loopStart: 0 },
+  celadon: { key: 'music/celadon', loopStart: 2.2101 },
+  lavender: { key: 'music/lavender', loopStart: 7.5342 },
+  cinnabar: { key: 'music/cinnabar', loopStart: 2.0092 },
+  victoryRoad: { key: 'music/victory-road', loopStart: 4.0016 },
+  battleWild: { key: 'music/battle-wild', loopStart: 13.2602 },
+  battleTrainer: { key: 'music/battle-trainer', loopStart: 19.6225 },
+  battleGym: { key: 'music/battle-gym', loopStart: 2.5952 },
 };
 
-const midiToFreq = (m: number): number => 440 * 2 ** ((m - 69) / 12);
+/** One-shot fanfares and short sound effects, also straight from the FireRed ROM. */
+const SHORT_KEYS = Object.keys(urls).filter((key) => key.startsWith('sfx/') || key.startsWith('fanfare/'));
 
+const MASTER_VOLUME = 0.85;
+const MUSIC_VOLUME = 0.5;
+const SFX_VOLUME = 0.32;
+const FANFARE_VOLUME = 0.85;
+const DUCK_FACTOR = 0.22;
+/** Fanfares longer than this give way with a short fade when new music starts. */
+const LONG_FANFARE = 20;
+/** Decoded music buffers kept in memory; older tracks are dropped and fetched again when needed. */
+const MAX_MUSIC_BUFFERS = 4;
+
+/**
+ * Plays the music and sound effects of Pokémon FireRed. The audio files are
+ * rendered from the ROM (music, battle themes, fanfares and menu/battle
+ * effects) and bundled with the game, so nothing is synthesized at runtime.
+ */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private noiseBuf: AudioBuffer | null = null;
-  private timer: number | null = null;
+  private musicBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private shortBufs = new Map<string, AudioBuffer>();
+  private musicBufs = new Map<string, AudioBuffer>();
+  private inflight = new Map<string, Promise<AudioBuffer | null>>();
+  private musicSource: AudioBufferSourceNode | null = null;
+  private musicOut: GainNode | null = null;
+  private fanfares = new Map<AudioBufferSourceNode, GainNode>();
+  private fanfareEnd = 0;
+  private fanfareLong = false;
   private track: TrackName | null = null;
   private pendingTrack: TrackName | null = null;
-  private stepIdx = 0;
-  private nextTime = 0;
+  private playToken = 0;
   muted = false;
   unlocked = false;
 
@@ -101,17 +123,26 @@ export class AudioEngine {
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
     try {
-      this.ctx = new Ctor();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.55;
-      this.master.connect(this.ctx.destination);
-      const len = Math.floor(this.ctx.sampleRate * 0.5);
-      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+      const ctx = new Ctor();
+      const master = ctx.createGain();
+      master.gain.value = this.muted ? 0 : MASTER_VOLUME;
+      master.connect(ctx.destination);
+      const musicBus = ctx.createGain();
+      musicBus.gain.value = MUSIC_VOLUME;
+      musicBus.connect(master);
+      const sfxBus = ctx.createGain();
+      sfxBus.gain.value = SFX_VOLUME;
+      sfxBus.connect(master);
+      this.ctx = ctx;
+      this.master = master;
+      this.musicBus = musicBus;
+      this.sfxBus = sfxBus;
+      void this.preload();
     } catch {
       this.ctx = null;
       this.master = null;
+      this.musicBus = null;
+      this.sfxBus = null;
     }
   }
 
@@ -134,218 +165,370 @@ export class AudioEngine {
       // Sound still works when storage is blocked.
     }
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.55, this.ctx.currentTime, 0.025);
+      this.master.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, this.ctx.currentTime, 0.025);
     }
   }
 
-  private tone(freq: number, endFreq: number, duration: number, type: OscillatorType, gain: number, delay = 0, startAt?: number): void {
-    if (!this.ctx || !this.master || this.muted) return;
-    const t0 = startAt ?? this.ctx.currentTime + delay;
-    const osc = this.ctx.createOscillator();
-    const env = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(20, freq), t0);
-    if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + duration);
-    env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + Math.min(0.018, duration * 0.3));
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-    osc.connect(env);
-    env.connect(this.master);
-    osc.start(t0);
-    osc.stop(t0 + duration + 0.03);
+  /* --------------------------- Loading --------------------------- */
+
+  private fetchBuffer(key: string): Promise<AudioBuffer | null> {
+    const job = this.inflight.get(key);
+    if (job) return job;
+    const ctx = this.ctx;
+    const url = urls[key];
+    if (!ctx || !url) return Promise.resolve(null);
+    const started = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((data) => ctx.decodeAudioData(data))
+      .catch(() => null)
+      .finally(() => {
+        if (this.inflight.get(key) === started) this.inflight.delete(key);
+      });
+    this.inflight.set(key, started);
+    return started;
   }
 
-  private noise(duration: number, gain: number, filterFreq: number, delay = 0, q = 0.9, startAt?: number): void {
-    if (!this.ctx || !this.master || !this.noiseBuf || this.muted) return;
-    const t0 = startAt ?? this.ctx.currentTime + delay;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(filterFreq, t0);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(120, filterFreq * 0.4), t0 + duration);
-    filter.Q.value = q;
-    const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, t0);
-    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + 0.008);
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(this.master);
-    src.start(t0);
-    src.stop(t0 + duration + 0.03);
+  private async shortBuffer(key: string): Promise<AudioBuffer | null> {
+    const hit = this.shortBufs.get(key);
+    if (hit) return hit;
+    const buf = await this.fetchBuffer(key);
+    if (buf) this.shortBufs.set(key, buf);
+    return buf;
+  }
+
+  private async musicBuffer(key: string): Promise<AudioBuffer | null> {
+    const hit = this.musicBufs.get(key);
+    if (hit) {
+      this.musicBufs.delete(key);
+      this.musicBufs.set(key, hit);
+      return hit;
+    }
+    const buf = await this.fetchBuffer(key);
+    if (buf) {
+      this.musicBufs.set(key, buf);
+      while (this.musicBufs.size > MAX_MUSIC_BUFFERS) {
+        const oldest = this.musicBufs.keys().next().value;
+        if (oldest === undefined) break;
+        this.musicBufs.delete(oldest);
+      }
+    }
+    return buf;
+  }
+
+  /** Warm the short sounds so the first menu blip and battle hit have no fetch delay. */
+  private preload(): void {
+    for (const key of SHORT_KEYS) void this.shortBuffer(key);
   }
 
   /* ----------------------------- Music ----------------------------- */
 
   playMusic(name: TrackName): void {
     if (!this.ctx) {
-      this.pendingTrack = name;
+      // Keep a single pending request, so the title theme never starts twice before the first tap unlocks audio.
+      if (this.pendingTrack !== name) this.pendingTrack = name;
       return;
     }
-    if (this.track === name && this.timer !== null) return;
+    if (this.track === name) return;
     this.track = name;
-    this.stepIdx = 0;
-    this.nextTime = this.ctx.currentTime + 0.06;
-    if (this.timer !== null) window.clearInterval(this.timer);
-    this.timer = window.setInterval(() => this.schedule(), 40);
+    const def = MUSIC[name];
+    if (!def) return;
+    const token = ++this.playToken;
+    const now = this.ctx.currentTime;
+    if (this.fanfareEnd > now) {
+      // A fanfare is still playing. Short ones play out over the new track; long ones step aside.
+      if (this.fanfareLong) {
+        this.stopFanfares(0.35);
+        this.restoreMusic();
+      }
+    } else {
+      this.restoreMusic();
+    }
+    // The current track keeps playing until the next one is decoded, so a track switch has no silent gap.
+    void this.musicBuffer(def.key).then((buf) => {
+      if (!buf || token !== this.playToken || this.track !== name) return;
+      this.swapMusicSource(buf, def.loopStart);
+    });
   }
 
   stopMusic(): void {
-    if (this.timer !== null) window.clearInterval(this.timer);
-    this.timer = null;
     this.track = null;
+    this.playToken += 1;
+    this.stopMusicSource();
+    this.stopFanfares(0.15);
+    this.restoreMusic();
   }
 
-  private schedule(): void {
-    if (!this.ctx || !this.track) return;
-    const track = TRACKS[this.track];
-    const stepDur = 60 / track.bpm / 2; // eighth notes
-    while (this.nextTime < this.ctx.currentTime + 0.18) {
-      const t = this.nextTime;
-      const lead = track.lead[this.stepIdx % track.lead.length];
-      if (lead !== null) {
-        this.tone(midiToFreq(lead), midiToFreq(lead), stepDur * 0.82, 'square', 0.036, 0, t);
-        this.tone(midiToFreq(lead - 12), midiToFreq(lead - 12), stepDur * 0.5, 'triangle', 0.028, 0, t);
+  private startMusicSource(buf: AudioBuffer, loopStart: number): { src: AudioBufferSourceNode; out: GainNode } | null {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return null;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = Math.min(Math.max(0, loopStart), Math.max(0, buf.duration - 0.05));
+    src.loopEnd = buf.duration;
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    src.connect(out);
+    out.connect(bus);
+    src.start();
+    return { src, out };
+  }
+
+  /** Start the new track and fade the old one out underneath it. */
+  private swapMusicSource(buf: AudioBuffer, loopStart: number): void {
+    const oldSrc = this.musicSource;
+    const oldOut = this.musicOut;
+    const started = this.startMusicSource(buf, loopStart);
+    if (!started) return;
+    this.musicSource = started.src;
+    this.musicOut = started.out;
+    if (oldSrc && oldOut && this.ctx) {
+      const now = this.ctx.currentTime;
+      oldOut.gain.cancelScheduledValues(now);
+      oldOut.gain.setTargetAtTime(0, now, 0.05);
+      try {
+        oldSrc.stop(now + 0.4);
+      } catch {
+        // The source already ended.
       }
-      const bass = track.bass[this.stepIdx % track.bass.length];
-      this.tone(midiToFreq(bass), midiToFreq(bass), stepDur * 1.35, 'triangle', 0.075, 0, t);
-      if (track.drums) {
-        if (this.stepIdx % 2 === 1) this.noise(0.035, 0.022, 7200, 0, 1.4, t);
-        if (this.stepIdx % 4 === 0) this.tone(120, 55, 0.09, 'sine', 0.085, 0, t);
-        if (this.stepIdx % 8 === 5) this.noise(0.07, 0.035, 2200, 0, 0.8, t);
-      }
-      this.nextTime += stepDur;
-      this.stepIdx += 1;
     }
+  }
+
+  private stopMusicSource(): void {
+    const src = this.musicSource;
+    const out = this.musicOut;
+    this.musicSource = null;
+    this.musicOut = null;
+    if (!src || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (out) {
+      out.gain.setTargetAtTime(0, now, 0.015);
+      try {
+        src.stop(now + 0.1);
+      } catch {
+        // The source already ended.
+      }
+    } else {
+      try {
+        src.stop();
+      } catch {
+        // The source already ended.
+      }
+    }
+  }
+
+  /** Dip the background music under a fanfare, then bring it back when the fanfare ends. */
+  private duckMusic(duration: number): void {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return;
+    const now = ctx.currentTime;
+    const end = Math.max(this.fanfareEnd, now + duration);
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setTargetAtTime(MUSIC_VOLUME * DUCK_FACTOR, now, 0.04);
+    bus.gain.setTargetAtTime(MUSIC_VOLUME, end, 0.08);
+  }
+
+  private restoreMusic(): void {
+    if (!this.ctx || !this.musicBus) return;
+    const now = this.ctx.currentTime;
+    this.musicBus.gain.cancelScheduledValues(now);
+    this.musicBus.gain.setTargetAtTime(MUSIC_VOLUME, now, 0.06);
+  }
+
+  private stopFanfares(fade = 0): void {
+    const ctx = this.ctx;
+    const entries = [...this.fanfares];
+    this.fanfares.clear();
+    this.fanfareEnd = 0;
+    this.fanfareLong = false;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const [src, gain] of entries) {
+      src.onended = null;
+      if (fade > 0) {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(gain.gain.value, now);
+        gain.gain.linearRampToValueAtTime(0, now + fade);
+        try {
+          src.stop(now + fade + 0.02);
+        } catch {
+          // The fanfare already ended.
+        }
+      } else {
+        try {
+          src.stop();
+        } catch {
+          // The fanfare already ended.
+        }
+      }
+    }
+  }
+
+  /* --------------------------- Short sounds --------------------------- */
+
+  private startBuffer(buf: AudioBuffer, dest: AudioNode, gain: number): { src: AudioBufferSourceNode; gain: GainNode } | null {
+    const ctx = this.ctx;
+    if (!ctx) return null;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(dest);
+    src.start();
+    return { src, gain: g };
+  }
+
+  /** FireRed sound effect (short, on the effect bus). */
+  private se(key: SfxKey, gain = 1): void {
+    this.ensure();
+    if (!this.ctx || !this.sfxBus) return;
+    void this.shortBuffer(key).then((buf) => {
+      if (!buf || !this.sfxBus) return;
+      this.startBuffer(buf, this.sfxBus, gain);
+    });
+  }
+
+  /** FireRed fanfare: plays once over the music, which dips down while it runs. */
+  private fanfare(key: FanfareKey): void {
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    void this.shortBuffer(key).then((buf) => {
+      if (!buf || !this.ctx || !this.master) return;
+      const played = this.startBuffer(buf, this.master, FANFARE_VOLUME);
+      if (!played) return;
+      this.fanfares.set(played.src, played.gain);
+      played.src.onended = () => this.fanfares.delete(played.src);
+      this.fanfareEnd = Math.max(this.fanfareEnd, this.ctx.currentTime + buf.duration);
+      this.fanfareLong = buf.duration > LONG_FANFARE;
+      this.duckMusic(buf.duration);
+    });
   }
 
   /* ------------------------------ SFX ------------------------------ */
 
-  private ready(): boolean {
-    if (!this.ctx) this.ensure();
-    return !!this.ctx;
-  }
-
+  /** Menu cursor move. */
   ui(): void {
-    if (!this.ready()) return;
-    this.tone(520, 380, 0.06, 'triangle', 0.07);
+    this.se('sfx/select');
   }
 
+  /** Confirm a menu choice. */
   confirm(): void {
-    if (!this.ready()) return;
-    this.tone(440, 440, 0.07, 'square', 0.05);
-    this.tone(660, 660, 0.1, 'square', 0.05, 0.07);
+    this.se('sfx/select');
   }
 
+  /** Back out or an action that is not allowed. */
   cancel(): void {
-    if (!this.ready()) return;
-    this.tone(380, 240, 0.09, 'triangle', 0.07);
+    this.se('sfx/failure');
   }
 
+  /** Walked into a wall or a solid object. */
   bump(): void {
-    if (!this.ready()) return;
-    this.tone(120, 80, 0.07, 'triangle', 0.08);
+    this.se('sfx/wall-hit');
   }
 
+  /** Footsteps are silent in FireRed, so nothing plays on each tile. */
   step(): void {
-    if (!this.ready()) return;
-    this.noise(0.025, 0.018, 900, 0, 1.2);
+    // Intentionally silent: FireRed has no overworld footstep sound.
   }
 
   /** Short hop sound when the player jumps over a one-way ledge. */
   jump(): void {
-    if (!this.ready()) return;
-    this.tone(360, 720, 0.12, 'triangle', 0.06);
+    this.se('sfx/ledge');
   }
 
+  /** Battle start flash. */
   encounter(): void {
-    if (!this.ready()) return;
-    [440, 554, 659, 880].forEach((f, i) => this.tone(f, f * 1.02, 0.12, 'square', 0.06, i * 0.09));
-    this.noise(0.35, 0.06, 1800, 0.32, 0.6);
+    this.se('sfx/battle-start', 0.9);
   }
 
+  /** Poké Ball throw (also used for the orb in the opening). */
   orbThrow(): void {
-    if (!this.ready()) return;
-    this.tone(320, 880, 0.22, 'triangle', 0.07);
-    this.noise(0.2, 0.03, 1400, 0, 1.1);
+    this.se('sfx/ball-throw');
   }
 
+  /** Attack hit: normal damage sound, or the super-effective one for big hits. */
   hit(strong = false): void {
-    if (!this.ready()) return;
-    this.noise(strong ? 0.2 : 0.11, strong ? 0.18 : 0.1, strong ? 520 : 900, 0, 0.8);
-    this.tone(strong ? 160 : 220, strong ? 60 : 90, strong ? 0.18 : 0.1, 'sine', strong ? 0.17 : 0.11);
+    this.se(strong ? 'sfx/hit-strong' : 'sfx/hit');
   }
 
   faint(): void {
-    if (!this.ready()) return;
-    [520, 420, 330, 240, 160].forEach((f, i) => this.tone(f, f * 0.82, 0.14, 'triangle', 0.07, i * 0.07));
+    this.se('sfx/faint');
   }
 
   /** Short creature cry for Nidorino and Nidoran in the opening. */
   cry(): void {
-    if (!this.ready()) return;
-    this.tone(640, 250, 0.4, 'sawtooth', 0.055);
-    this.tone(320, 150, 0.44, 'square', 0.032, 0.02);
-    this.noise(0.3, 0.03, 1200, 0.03, 1.3);
+    this.se('sfx/cry');
   }
 
+  /** A stat rose in battle (FireRed stat-increase sound). */
+  statUp(): void {
+    this.se('sfx/stat-up');
+  }
+
+  /** A stat fell in battle (FireRed stat-decrease sound). */
+  statDown(): void {
+    this.se('sfx/stat-down');
+  }
+
+  /** Pokémon Center healing jingle. */
   heal(): void {
-    if (!this.ready()) return;
-    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.16, 'triangle', 0.075, i * 0.08));
+    this.fanfare('fanfare/heal');
   }
 
+  /** Potion, Revive or a healing move: the FireRed item-use sound. */
+  useItem(): void {
+    this.se('sfx/use-item');
+  }
+
+  /** New item, gear or Pokémon received. */
   item(): void {
-    if (!this.ready()) return;
-    this.tone(600, 900, 0.08, 'square', 0.05);
-    this.tone(900, 1200, 0.09, 'square', 0.045, 0.08);
+    this.fanfare('fanfare/item');
   }
 
+  /** Purchase in a shop. */
+  shop(): void {
+    this.se('sfx/shop');
+  }
+
+  /** Poké Ball wobble while the catch is decided. */
   catchShake(): void {
-    if (!this.ready()) return;
-    this.tone(180, 140, 0.05, 'triangle', 0.07);
+    this.se('sfx/ball');
   }
 
+  /** Poké Ball clicks shut, then the "caught" fanfare. */
   catchSuccess(): void {
-    if (!this.ready()) return;
-    [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, f, 0.2, 'square', 0.055, i * 0.095));
-    this.catchShake();
+    this.se('sfx/ball-click');
+    this.fanfare('fanfare/caught');
   }
 
+  /** The Pokémon breaks free and the ball opens. */
   catchBreak(): void {
-    if (!this.ready()) return;
-    this.noise(0.16, 0.12, 1600, 0, 1.0);
-    this.tone(320, 150, 0.16, 'sawtooth', 0.05);
+    this.se('sfx/ball-open');
   }
 
   levelUp(): void {
-    if (!this.ready()) return;
-    [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, f, 0.13, 'square', 0.05, i * 0.075));
+    this.fanfare('fanfare/level-up');
   }
 
-  victory(): void {
-    if (!this.ready()) return;
-    const seq: Array<[number, number, number]> = [[72, 0, 0.14], [72, 0.14, 0.07], [76, 0.24, 0.12], [79, 0.38, 0.12], [84, 0.52, 0.3], [79, 0.84, 0.1], [84, 0.96, 0.42]];
-    seq.forEach(([m, d, len]) => {
-      this.tone(midiToFreq(m), midiToFreq(m), len, 'square', 0.06, d);
-      this.tone(midiToFreq(m - 12), midiToFreq(m - 12), len, 'triangle', 0.06, d);
-    });
-    this.noise(0.2, 0.035, 5000, 0.38, 1.2);
+  victory(kind: 'wild' | 'trainer' | 'gym' = 'trainer'): void {
+    this.fanfare(kind === 'wild' ? 'fanfare/victory-wild' : kind === 'gym' ? 'fanfare/victory-gym' : 'fanfare/victory-trainer');
   }
 
   defeat(): void {
-    if (!this.ready()) return;
-    [392, 349, 311, 262, 196].forEach((f, i) => this.tone(f, f * 0.95, 0.28, 'triangle', 0.07, i * 0.19));
+    this.fanfare('fanfare/too-bad');
   }
 
   save(): void {
-    if (!this.ready()) return;
-    this.tone(660, 880, 0.08, 'square', 0.045);
-    this.tone(880, 1100, 0.12, 'square', 0.045, 0.09);
+    this.se('sfx/save');
   }
 
   evolve(): void {
-    if (!this.ready()) return;
-    [392, 523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, f * 1.01, 0.24, 'triangle', 0.065, i * 0.11));
+    this.fanfare('fanfare/evolved');
   }
 }

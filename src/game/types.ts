@@ -12,7 +12,8 @@ export type Element =
   | 'Psychic'
   | 'Ghost'
   | 'Fighting'
-  | 'Dragon';
+  | 'Dragon'
+  | 'Fairy';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -37,6 +38,8 @@ export interface MoveDef {
   priority?: number;
   description: string;
   effect?: MoveEffect;
+  /** Gen 4+ move category. Damaging moves are physical unless marked special. */
+  category?: 'physical' | 'special';
 }
 
 export interface LearnEntry {
@@ -91,7 +94,12 @@ export interface Creature {
   maxHp: number;
   atk: number;
   def: number;
+  /** Speed. */
   spd: number;
+  /** Special Attack, used by special moves when the modern move split is on. */
+  spAtk?: number;
+  /** Special Defense, used by special moves when the modern move split is on. */
+  spDef?: number;
   moves: MoveInstance[];
   /** Hidden potential, 0-31 per stat (fixed when the Pokémon is created). */
   ivs?: StatSpread;
@@ -117,6 +125,21 @@ export interface SignaturePhase {
   playerDrops?: Partial<Stages>;
   healPct?: number;
 }
+
+export interface GameOptions {
+  /** When on, the whole party shares battle EXP. Off by default (classic: only battlers gain EXP). */
+  expShare: boolean;
+  /** When on, special moves use Sp. Atk and Sp. Def instead of Attack and Defense. */
+  physicalSpecialSplit: boolean;
+  /** When on, Fairy moves use the Gen 6+ type chart. */
+  fairyMatchups: boolean;
+}
+
+export const DEFAULT_OPTIONS: GameOptions = {
+  expShare: false,
+  physicalSpecialSplit: false,
+  fairyMatchups: false,
+};
 
 export interface GameRun {
   version: number;
@@ -154,6 +177,10 @@ export interface GameRun {
   wins: number;
   turns: number;
   startedAt: number;
+  /** Time of the last save. Used to sort save slots by most recent play. */
+  lastSavedAt?: number;
+  /** Optional modern battle rules. Older saves load with DEFAULT_OPTIONS. */
+  options?: GameOptions;
   ended?: boolean;
 }
 
@@ -231,11 +258,26 @@ export interface PickupDef {
 
 export type SecondaryTilesetId = 'meadow' | 'trail' | 'water' | 'metro' | 'royal';
 
+/** FireRed overworld themes (rendered from the ROM, see audio.ts). */
+export type MapMusic =
+  | 'pallet'
+  | 'route1'
+  | 'route24'
+  | 'route3'
+  | 'forest'
+  | 'pewter'
+  | 'cerulean'
+  | 'vermilion'
+  | 'celadon'
+  | 'lavender'
+  | 'cinnabar'
+  | 'victoryRoad';
+
 export interface WorldMap {
   id: string;
   name: string;
   sub: string;
-  music: 'town' | 'route' | 'city';
+  music: MapMusic;
   /** Every map is drawn with two tilesets: the shared primary tileset and its own secondary tileset. */
   tilesets: { primary: 'shared'; secondary: SecondaryTilesetId };
   rows: string[];
@@ -315,7 +357,7 @@ export interface BattleOutcome {
   defeatReward: number;
 }
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const SAVE_SLOT_COUNT = 3;
 export const SAVE_KEY_PREFIX = 'ash-kanto-chronicle-save-v2-slot-';
 export const MUTE_KEY = 'ash-kanto-chronicle-muted-v1';

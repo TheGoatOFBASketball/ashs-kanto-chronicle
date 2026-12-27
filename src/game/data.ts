@@ -29,6 +29,7 @@ export const ELEMENT_COLORS: Record<Element, string> = {
   Ghost: '#705898',
   Fighting: '#c03028',
   Dragon: '#7038f8',
+  Fairy: '#ee99ac',
 };
 
 export const ELEMENT_SOFT: Record<Element, string> = {
@@ -46,6 +47,7 @@ export const ELEMENT_SOFT: Record<Element, string> = {
   Ghost: '#e2dcf0',
   Fighting: '#f6d6d2',
   Dragon: '#e2d8ff',
+  Fairy: '#ffe3ea',
 };
 
 export const TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>>>> = {
@@ -65,6 +67,15 @@ export const TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>
   Dragon: { Dragon: 2, Fire: 0.5, Water: 0.5, Electric: 0.5, Grass: 0.5 },
 };
 
+/** Extra matchups that apply when the "Fairy matchups" option is on (Gen 6+ chart). */
+export const FAIRY_TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>>>> = {
+  Fairy: { Fighting: 2, Dragon: 2, Fire: 0.5, Poison: 0.5 },
+  Fighting: { Fairy: 0.5 },
+  Bug: { Fairy: 0.5 },
+  Dragon: { Fairy: 0 },
+  Poison: { Fairy: 2 },
+};
+
 /* ------------------------------------------------------------------ */
 /* MOVES                                                               */
 /* ------------------------------------------------------------------ */
@@ -78,7 +89,7 @@ const mv = (
   pp: number,
   description: string,
   extra: Partial<MoveDef> = {},
-): MoveDef => ({ id, name, type, power, accuracy, pp, description, ...extra });
+): MoveDef => ({ id, name, type, power, accuracy, pp, description, category: power > 0 ? 'physical' : undefined, ...extra });
 
 export const MOVES: Record<string, MoveDef> = {
   /* Normal */
@@ -208,7 +219,31 @@ export const MOVES: Record<string, MoveDef> = {
   dragon_claw: mv('dragon_claw', 'Dragon Claw', 'Dragon', 80, 100, 15, 'Slashes the foe with sharp dragon claws.'),
   dragon_dance: mv('dragon_dance', 'Dragon Dance', 'Dragon', 0, 100, 15, 'A mystic dance that raises attack.', { effect: { kind: 'atk', target: 'self', stages: 1 } }),
   outrage: mv('outrage', 'Outrage', 'Dragon', 110, 100, 10, 'Ramps through the foe in a wild rage.'),
+
+  /* Fairy (matchups apply when the Fairy matchups option is on) */
+  fairy_wind: mv('fairy_wind', 'Fairy Wind', 'Fairy', 40, 100, 30, 'Whips up a gust of sparkling fairy wind.'),
+  dazzling_gleam: mv('dazzling_gleam', 'Dazzling Gleam', 'Fairy', 80, 100, 10, 'Damages the foe with a powerful flash of light.'),
+  moonblast: mv('moonblast', 'Moonblast', 'Fairy', 95, 100, 10, 'Borrows the power of the moon to blast the foe.'),
 };
+
+/** Damaging moves that use Special Attack and Special Defense when the modern move split is on. */
+const SPECIAL_MOVES = [
+  'swift',
+  'ember', 'flamethrower', 'fire_blast',
+  'bubble', 'water_gun', 'bubble_beam', 'water_pulse', 'surf', 'hydro_pump',
+  'thunder_shock', 'shock_wave', 'thunderbolt', 'thunder',
+  'absorb', 'mega_drain', 'giga_drain', 'petal_dance', 'solar_beam',
+  'gust', 'silver_wind',
+  'acid', 'smog', 'sludge', 'sludge_bomb',
+  'ancient_power', 'mud_slap',
+  'confusion', 'psybeam', 'psychic',
+  'night_shade', 'shadow_ball',
+  'dragon_rage', 'dragon_breath',
+  'fairy_wind', 'dazzling_gleam', 'moonblast',
+];
+for (const id of SPECIAL_MOVES) {
+  if (MOVES[id]) MOVES[id].category = 'special';
+}
 
 /* ------------------------------------------------------------------ */
 /* POKEMON SPECIES                                                     */
@@ -330,10 +365,10 @@ export const SPECIES_LIST: SpeciesDef[] = [
     [[1, 'leech_life'], [1, 'gust'], [1, 'bite'], [12, 'wing_attack'], [16, 'poison_jab'], [20, 'aerial_ace'], [24, 'sludge_bomb']],
     'A big-mouthed bat that flies on silent wings.', 'It can drain a whole herd in one night. Keep your distance.', [620, 920]),
   sp('oddish', 43, 'Oddish', 'Grass', 'Poison', [45, 50, 55, 30], 0.7, 64, '1\'08"', '12 lb',
-    [[1, 'absorb'], [1, 'growl'], [5, 'acid'], [9, 'stun_spore'], [12, 'mega_drain'], [15, 'razor_leaf'], [18, 'petal_dance'], [22, 'sludge_bomb']],
+    [[1, 'absorb'], [1, 'growl'], [5, 'acid'], [9, 'stun_spore'], [12, 'mega_drain'], [14, 'fairy_wind'], [15, 'razor_leaf'], [18, 'petal_dance'], [22, 'sludge_bomb']],
     'A tiny plant that buries itself in the soil by day.', 'At night it walks on its little roots, looking for rich ground to sleep in.', [520, 780], 'gloom', 14),
   sp('gloom', 44, 'Gloom', 'Grass', 'Poison', [60, 65, 70, 40], 0.35, 138, '2\'07"', '19 lb',
-    [[1, 'absorb'], [1, 'growl'], [1, 'acid'], [9, 'stun_spore'], [12, 'mega_drain'], [15, 'razor_leaf'], [18, 'petal_dance'], [22, 'sludge_bomb'], [26, 'solar_beam'], [30, 'giga_drain']],
+    [[1, 'absorb'], [1, 'growl'], [1, 'acid'], [9, 'stun_spore'], [12, 'mega_drain'], [15, 'razor_leaf'], [18, 'petal_dance'], [22, 'sludge_bomb'], [26, 'dazzling_gleam'], [28, 'solar_beam'], [30, 'giga_drain']],
     'A drooling flower whose scent makes foes dizzy.', 'It smells awful, but only because it stores sweet honey for its friends.', [480, 760]),
   sp('psyduck', 54, 'Psyduck', 'Water', undefined, [50, 52, 48, 55], 0.65, 64, '2\'07"', '43 lb',
     [[1, 'scratch'], [1, 'tail_whip'], [5, 'water_gun'], [8, 'confusion'], [12, 'bubble_beam'], [16, 'psybeam'], [22, 'surf'], [26, 'hydro_pump']],
@@ -387,10 +422,10 @@ export const SPECIES_LIST: SpeciesDef[] = [
     [[1, 'tackle'], [1, 'smog'], [1, 'sludge'], [12, 'acid'], [16, 'sludge_bomb'], [20, 'flamethrower'], [24, 'thunderbolt'], [28, 'shadow_ball']],
     'Two twin gas balls joined together.', 'It mixes gases inside its body. It smells even worse than Koffing.', [280, 500]),
   sp('staryu', 120, 'Staryu', 'Water', undefined, [30, 45, 55, 85], 0.65, 68, '2\'07"', '76 lb',
-    [[1, 'tackle'], [1, 'water_gun'], [5, 'swift'], [10, 'bubble_beam'], [13, 'recover'], [16, 'water_pulse'], [20, 'surf'], [24, 'hydro_pump']],
+    [[1, 'tackle'], [1, 'water_gun'], [5, 'swift'], [10, 'bubble_beam'], [13, 'recover'], [16, 'water_pulse'], [18, 'dazzling_gleam'], [20, 'surf'], [24, 'hydro_pump']],
     'A star-shaped creature with a glowing red core.', 'It gathers with others of its kind under the night sky. It can regrow any lost arm.', [480, 760], 'starmie', 16),
   sp('starmie', 121, 'Starmie', 'Water', 'Psychic', [60, 75, 85, 115], 0.3, 182, '3\'07"', '176 lb',
-    [[1, 'tackle'], [1, 'water_gun'], [1, 'swift'], [10, 'bubble_beam'], [13, 'recover'], [16, 'water_pulse'], [18, 'psychic'], [20, 'surf'], [24, 'hydro_pump']],
+    [[1, 'tackle'], [1, 'water_gun'], [1, 'swift'], [10, 'bubble_beam'], [13, 'recover'], [16, 'water_pulse'], [18, 'psychic'], [20, 'surf'], [24, 'hydro_pump'], [26, 'moonblast']],
     'A mysterious violet star with a polished gold core.', 'Its core shines in seven colours. It is said to read the hearts of those around it.', [500, 820]),
   sp('lapras', 131, 'Lapras', 'Water', undefined, [130, 85, 80, 60], 0.35, 219, '8\'02"', '485 lb',
     [[1, 'water_gun'], [1, 'growl'], [8, 'bubble_beam'], [12, 'body_slam'], [16, 'water_pulse'], [20, 'surf'], [26, 'hydro_pump'], [30, 'thunderbolt']],
@@ -403,6 +438,33 @@ export const SPECIES_LIST: SpeciesDef[] = [
 export const SPECIES: Record<string, SpeciesDef> = Object.fromEntries(
   SPECIES_LIST.map((s) => [s.id, s]),
 );
+
+/** Real Gen 3 base Sp. Atk / Sp. Def for every species in the game. */
+const SPECIAL_BASE: Record<string, [number, number]> = {
+  bulbasaur: [65, 65], ivysaur: [80, 80], charmander: [60, 50], charmeleon: [80, 65],
+  squirtle: [50, 64], wartortle: [65, 80], caterpie: [20, 20], metapod: [25, 25],
+  butterfree: [90, 80], weedle: [20, 20], kakuna: [25, 25], beedrill: [45, 80],
+  pidgey: [35, 35], pidgeotto: [50, 50], pidgeot: [70, 70], rattata: [25, 35],
+  spearow: [31, 31], fearow: [61, 61], ekans: [40, 54], arbok: [65, 79],
+  pikachu: [50, 50], raichu: [90, 80], sandshrew: [20, 30], sandslash: [45, 55],
+  zubat: [30, 40], golbat: [65, 75], oddish: [75, 65], gloom: [85, 75],
+  psyduck: [65, 50], growlithe: [70, 50], arcanine: [100, 80], abra: [105, 55],
+  alakazam: [135, 85], machop: [35, 35], machoke: [50, 60], geodude: [30, 30],
+  graveler: [45, 45], ponyta: [65, 65], magnemite: [95, 55], gastly: [100, 35],
+  haunter: [115, 55], onix: [30, 45], voltorb: [55, 55], koffing: [60, 45],
+  weezing: [85, 70], staryu: [70, 55], starmie: [100, 85], lapras: [85, 95],
+  dragonite: [100, 100],
+};
+
+/** Base Sp. Atk / Sp. Def for a species; falls back to a mix of its other base stats. */
+export function specialBaseOf(species: SpeciesDef): { spAtk: number; spDef: number } {
+  const hit = SPECIAL_BASE[species.id];
+  if (hit) return { spAtk: hit[0], spDef: hit[1] };
+  return {
+    spAtk: Math.round((species.base.atk + species.base.spd) / 2),
+    spDef: Math.round((species.base.def + species.base.spd) / 2),
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* PARTNERS, ITEMS, BOND                                               */

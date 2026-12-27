@@ -1,5 +1,6 @@
-import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, MOVES, SPECIES, TYPE_CHART } from './data';
+import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, FAIRY_TYPE_CHART, MOVES, SPECIES, TYPE_CHART, specialBaseOf } from './data';
 import {
+  DEFAULT_OPTIONS,
   SAVE_KEY_PREFIX,
   SAVE_SLOT_COUNT,
   SAVE_VERSION,
@@ -43,16 +44,20 @@ export function calcStats(
   level: number,
   ivs?: StatSpread,
   evs?: StatSpread,
-): { maxHp: number; atk: number; def: number; spd: number } {
+): { maxHp: number; atk: number; def: number; spAtk: number; spDef: number; spd: number } {
   const b = species.base;
   const iv = ivs ?? ZERO_STATS;
   const ev = evs ?? ZERO_STATS;
   const part = (base: number, key: keyof StatSpread): number =>
     Math.floor(((base * 2 + iv[key] + Math.floor(ev[key] / 4)) * level) / 100);
+  const special = specialBaseOf(species);
   return {
     maxHp: part(b.hp, 'hp') + level + 10,
     atk: part(b.atk, 'atk') + 5,
     def: part(b.def, 'def') + 5,
+    // Special stats use the Attack IV/EV and the Defense IV/EV, so older saves need no new data.
+    spAtk: part(special.spAtk, 'atk') + 5,
+    spDef: part(special.spDef, 'def') + 5,
     spd: part(b.spd, 'spd') + 5,
   };
 }
@@ -71,6 +76,8 @@ export function awardEvs(party: Creature[], foe: SpeciesDef): void {
     c.hp = Math.min(c.maxHp, c.hp + hpGain);
     c.atk = stats.atk;
     c.def = stats.def;
+    c.spAtk = stats.spAtk;
+    c.spDef = stats.spDef;
     c.spd = stats.spd;
   }
 }
@@ -117,13 +124,17 @@ export function speciesOf(c: Creature): SpeciesDef {
   return SPECIES[c.speciesId] ?? SPECIES.pikachu;
 }
 
-export function effectiveness(attack: Element, defender: Element): number {
+export function effectiveness(attack: Element, defender: Element, fairyMatchups = false): number {
+  if (fairyMatchups) {
+    const modern = FAIRY_TYPE_CHART[attack]?.[defender];
+    if (modern !== undefined) return modern;
+  }
   return TYPE_CHART[attack]?.[defender] ?? 1;
 }
 
-export function typeMultiplier(attack: Element, defender: SpeciesDef): number {
-  const first = effectiveness(attack, defender.element);
-  const second = defender.secondary ? effectiveness(attack, defender.secondary) : 1;
+export function typeMultiplier(attack: Element, defender: SpeciesDef, fairyMatchups = false): number {
+  const first = effectiveness(attack, defender.element, fairyMatchups);
+  const second = defender.secondary ? effectiveness(attack, defender.secondary, fairyMatchups) : 1;
   return first * second;
 }
 
@@ -216,6 +227,8 @@ export function awardExp(c: Creature, amount: number): string[] {
     c.hp = Math.min(c.maxHp, c.hp + hpGain);
     c.atk = stats.atk;
     c.def = stats.def;
+    c.spAtk = stats.spAtk;
+    c.spDef = stats.spDef;
     c.spd = stats.spd;
     messages.push(`${name} grew to Lv. ${c.level}!`);
     const newMoves = species.learnset.filter((l) => l.level === c.level);
@@ -254,6 +267,8 @@ export function checkEvolution(c: Creature): string | null {
   c.hp = Math.min(c.maxHp, c.hp + Math.max(0, stats.maxHp - oldMax));
   c.atk = stats.atk;
   c.def = stats.def;
+  c.spAtk = stats.spAtk;
+  c.spDef = stats.spDef;
   c.spd = stats.spd;
   // Make sure the new form's natural moves are available, up to four.
   for (const entry of next.learnset) {
@@ -277,7 +292,17 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.party) || !parsed.party.length) return null;
   const run = parsed;
   run.version = SAVE_VERSION;
-  run.slot = typeof run.slot === 'number' && run.slot >= 1 && run.slot <= SAVE_SLOT_COUNT ? run.slot : slot;
+  // The storage key is the source of truth for the slot number, so a copied save never shows the wrong slot.
+  run.slot = slot;
+  if (typeof run.startedAt !== 'number' || !Number.isFinite(run.startedAt) || run.startedAt <= 0) {
+    run.startedAt =
+      typeof run.lastSavedAt === 'number' && Number.isFinite(run.lastSavedAt) && run.lastSavedAt > 0 ? run.lastSavedAt : Date.now();
+  }
+  if (typeof run.lastSavedAt !== 'number' || !Number.isFinite(run.lastSavedAt) || run.lastSavedAt <= 0) {
+    run.lastSavedAt = run.startedAt;
+  }
+  // Older saves load with the classic rules until the player changes an option.
+  run.options = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   run.box = run.box ?? [];
   run.bag = { orb: 0, potion: 0, superpotion: 0, revive: 0, ...(run.bag as Partial<GameRun['bag']> | undefined) };
   run.flags = run.flags ?? {};
@@ -292,6 +317,12 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
   for (const c of [...run.party, ...run.box]) {
     ensureStatSpreads(c);
     if (typeof c.bond !== 'number') c.bond = run.partnerUid && c.uid === run.partnerUid ? 40 : BOND_START;
+    // Saves written before the modern move split have no special stats: fill them in from level and IVs.
+    if (typeof c.spAtk !== 'number' || typeof c.spDef !== 'number') {
+      const st = calcStats(speciesOf(c), c.level, c.ivs, c.evs);
+      c.spAtk = st.spAtk;
+      c.spDef = st.spDef;
+    }
   }
   run.wins = run.wins ?? 0;
   run.turns = run.turns ?? 0;
@@ -316,6 +347,8 @@ export function loadRun(slot = 1): GameRun | null {
 }
 
 export function saveRun(run: GameRun): void {
+  // Stamp the save time so slots sort by the most recent play, not by when the journey started.
+  run.lastSavedAt = Date.now();
   try {
     localStorage.setItem(slotKey(run.slot || 1), JSON.stringify(run));
   } catch {
@@ -345,12 +378,18 @@ export function listSaveSlots(): SaveSlotInfo[] {
   return slots;
 }
 
-/** Returns the most recently started occupied slot, or null. */
+/** Recency of a save: its last save time, or the start time for saves written before lastSavedAt existed. */
+export function saveRecency(run: GameRun | null | undefined): number {
+  if (!run) return 0;
+  return run.lastSavedAt ?? run.startedAt ?? 0;
+}
+
+/** Returns the most recently played occupied slot, or null. */
 export function latestSaveSlot(): SaveSlotInfo | null {
   let best: SaveSlotInfo | null = null;
   for (const s of listSaveSlots()) {
     if (!s.run) continue;
-    if (!best || !best.run || (s.run.startedAt ?? 0) > (best.run.startedAt ?? 0)) best = s;
+    if (!best || !best.run || saveRecency(s.run) > saveRecency(best.run)) best = s;
   }
   return best;
 }

@@ -20,7 +20,7 @@ export function ShopPanel({ title, coins, bag, audio, onBuy, onClose }: Props) {
     audio.ui();
     const msg = onBuy(id);
     setNotice(msg);
-    if (!msg.toLowerCase().includes('not enough')) audio.item();
+    if (!msg.toLowerCase().includes('not enough')) audio.shop();
   };
 
   return (

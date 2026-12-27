@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AudioEngine } from '../game/audio';
 import { loadOpeningArt, type OpeningArt } from './openingArt';
-import { FILM_FPS, FilmSim } from './openingFilm';
+import { FILM_FPS } from './openingFilm';
 
 interface Props {
   audio: AudioEngine;
@@ -21,11 +21,13 @@ interface Page {
 }
 
 /**
- * FireRed-style new-game opening, drawn with the real FireRed art.
- * First the Gengar vs. Nidorino intro film (src/intro.c, scenes 1-3), then the
- * Pikachu guide and Professor Oak's speech (data/text/new_game_intro.inc,
- * src/oak_speech.c). Oak's last line hands over to the trainer setup panel,
- * which takes the player's name like FireRed's naming screen.
+ * FireRed-style opening, drawn with the real FireRed art.
+ * The Gengar vs. Nidorino boot film (src/intro.c, scenes 1-3) plays before
+ * the title screen with no dialogue box (see IntroFilm.tsx). When the
+ * player starts a new journey, the Pikachu guide and Professor Oak's speech play
+ * (data/text/new_game_intro.inc, src/oak_speech.c); Oak's last line hands
+ * over to the trainer setup panel, which takes the player's name like
+ * FireRed's naming screen.
  */
 const PAGES: Page[] = [
   /* Pikachu intro (gPikachuIntro_Text_Page1..3, one page per paragraph). */
@@ -51,11 +53,6 @@ const PAGES: Page[] = [
 ];
 
 const OAK_START = PAGES.findIndex((p) => p.stage === 'oak');
-
-const FILM_CAPTIONS = [
-  'Deep in the forest, two Pokémon are about to meet… Click or press Z, Enter or Space to skip the film.',
-  'Gengar vs. Nidorino! The battle begins… Click or press Z, Enter or Space to skip the film.',
-];
 
 /* ------------------------------------------------------------------ */
 /* Canvas helpers (all drawing happens in the 240x160 GBA screen)      */
@@ -234,56 +231,34 @@ function drawOakPage(ctx: CanvasRenderingContext2D, art: OpeningArt, oakIdx: num
 }
 
 /* ------------------------------------------------------------------ */
-/* Component                                                           */
+/* New-game opening: Pikachu guide and Professor Oak's speech          */
 /* ------------------------------------------------------------------ */
 
 export function OpeningScene({ audio, onFinish }: Props) {
-  const [phase, setPhase] = useState<'film' | 'pages'>('film');
   const [page, setPage] = useState(0);
-  const [chars, setChars] = useState(0);
-  const [filmBeat, setFilmBeat] = useState(0);
+  const [chars, setChars] = useState(PAGES[0].text.length);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  const phaseRef = useRef(phase);
   const pageRef = useRef(page);
-  const filmBeatRef = useRef(0);
-  const pagesAtRef = useRef(performance.now());
   const pageAtRef = useRef(performance.now());
+  const pagesAtRef = useRef(performance.now());
   const oakCueRef = useRef({ page: -1, drop: false, call: false, back: false });
   const artRef = useRef<OpeningArt | null>(null);
-  const simRef = useRef<FilmSim | null>(null);
-  const animRef = useRef({ acc: 0 });
   // Pages the player has already read: going back to one shows its text at once.
-  const seenRef = useRef<Set<number>>(new Set());
-  phaseRef.current = phase;
+  const seenRef = useRef<Set<number>>(new Set([0]));
   pageRef.current = page;
 
-  const film = phase === 'film';
-  const current = film ? null : PAGES[page];
-  const instant = !current || current.stage === 'pikachu';
-  const complete = instant || chars >= (current?.text.length ?? 0);
+  const current = PAGES[page];
+  const instant = current.stage === 'pikachu';
+  const complete = instant || chars >= current.text.length;
 
   // Typewriter reveal for Oak's pages (the Pikachu guide pages print at once, as in FireRed).
   useEffect(() => {
-    if (phase !== 'pages' || !current || current.stage !== 'oak') return;
+    if (current.stage !== 'oak') return;
     const len = current.text.length;
     if (chars >= len) return;
     const id = window.setTimeout(() => setChars((c) => Math.min(len, c + 1)), 26);
     return () => window.clearTimeout(id);
-  }, [chars, phase, current]);
-
-  const startPages = (p: number): void => {
-    const now = performance.now();
-    pagesAtRef.current = now;
-    pageAtRef.current = now;
-    phaseRef.current = 'pages';
-    pageRef.current = p;
-    oakCueRef.current = { page: -1, drop: false, call: false, back: false };
-    seenRef.current = new Set([p]);
-    setChars(PAGES[p].stage === 'pikachu' ? PAGES[p].text.length : 0);
-    setPage(p);
-    setPhase('pages');
-  };
+  }, [chars, current]);
 
   const goPage = (p: number): void => {
     seenRef.current.add(pageRef.current);
@@ -297,11 +272,6 @@ export function OpeningScene({ audio, onFinish }: Props) {
 
   const advanceRef = useRef<() => void>(() => {});
   advanceRef.current = () => {
-    if (phaseRef.current === 'film') {
-      audio.confirm();
-      startPages(0);
-      return;
-    }
     const cur = PAGES[pageRef.current];
     const isInstant = cur.stage === 'pikachu';
     const isComplete = isInstant || chars >= cur.text.length;
@@ -321,7 +291,7 @@ export function OpeningScene({ audio, onFinish }: Props) {
 
   const backRef = useRef<() => void>(() => {});
   backRef.current = () => {
-    if (phaseRef.current !== 'pages' || pageRef.current === 0) return;
+    if (pageRef.current === 0) return;
     audio.cancel();
     goPage(pageRef.current - 1);
   };
@@ -330,11 +300,6 @@ export function OpeningScene({ audio, onFinish }: Props) {
   skipRef.current = () => {
     audio.confirm();
     onFinish();
-  };
-
-  const finishFilmRef = useRef<() => void>(() => {});
-  finishFilmRef.current = () => {
-    if (phaseRef.current === 'film') startPages(0);
   };
 
   useEffect(() => {
@@ -355,41 +320,26 @@ export function OpeningScene({ audio, onFinish }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Film clock, page scenes and sound cues.
+  // Story pages: Pikachu guide and Oak's speech, with the Nidoran♀ Poké Ball cues.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) return undefined;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return undefined;
     let raf = 0;
     let alive = true;
-    let last = performance.now();
 
-    const cue = (c: 'cry' | 'swipe' | 'leap' | 'impact'): void => {
-      if (c === 'cry') audio.cry();
-      else if (c === 'leap') audio.orbThrow();
-      else audio.hit(true);
-    };
-
-    // Load the FireRed art, then build the film simulator around it.
+    // Load the FireRed art once for the page scenes.
     loadOpeningArt()
       .then((art) => {
-        if (!alive) return;
-        artRef.current = art;
-        simRef.current = new FilmSim(art, cue);
+        if (alive) artRef.current = art;
       })
       .catch(() => {
-        // Never leave a dead black canvas: skip the film and go to the story pages.
-        if (alive) finishFilmRef.current();
+        // Keep the pages readable without the art.
       });
 
     const draw = (now: number) => {
       if (!alive) return;
-      // Slow frames still play in real time; a gap over 0.5 s (hidden tab) pauses the film.
-      const gap = Math.max(0, (now - last) / 1000);
-      const dt = gap > 0.5 ? 0 : Math.min(0.12, gap);
-      last = now;
-      // The canvas is 960x640 device pixels: 4x the 240x160 GBA screen.
       ctx.setTransform(4, 0, 0, 4, 0, 0);
       ctx.imageSmoothingEnabled = false;
       ctx.globalAlpha = 1;
@@ -397,56 +347,35 @@ export function OpeningScene({ audio, onFinish }: Props) {
       ctx.fillRect(0, 0, 240, 160);
 
       const art = artRef.current;
-      if (phaseRef.current === 'film') {
-        const sim = simRef.current;
-        if (sim && art) {
-          animRef.current.acc += dt;
-          let steps = Math.floor(animRef.current.acc * FILM_FPS);
-          animRef.current.acc -= steps / FILM_FPS;
-          if (steps > 8) steps = 8;
-          while (steps > 0 && !sim.done) {
-            sim.tick();
-            steps -= 1;
-          }
-          const beat = sim.beat;
-          if (beat !== filmBeatRef.current) {
-            filmBeatRef.current = beat;
-            setFilmBeat(beat);
-          }
-          sim.draw(ctx);
-          if (sim.done) finishFilmRef.current();
-        }
-      } else {
-        const p = pageRef.current;
-        const pageAge = (now - pageAtRef.current) / 1000;
-        if (art) {
-          if (PAGES[p].stage === 'pikachu') {
-            const tick = Math.floor(((now - pagesAtRef.current) / 1000) * FILM_FPS);
-            drawPikachuPage(ctx, art, tick);
-          } else {
-            const oakIdx = p - OAK_START;
-            drawOakPage(ctx, art, oakIdx, pageAge);
-            const cueState = oakCueRef.current;
-            if (cueState.page !== oakIdx) oakCueRef.current = { page: oakIdx, drop: false, call: false, back: false };
-            const c = oakCueRef.current;
-            if (oakIdx === 5 && pageAge >= REL_ORB && !c.drop) {
-              c.drop = true;
-              audio.orbThrow();
-            } else if (oakIdx === 5 && pageAge >= REL_CALL && !c.call) {
-              c.call = true;
-              audio.cry();
-            } else if (oakIdx === 9 && pageAge >= RET_ORB && !c.back) {
-              c.back = true;
-              audio.orbThrow();
-            }
+      const p = pageRef.current;
+      const pageAge = (now - pageAtRef.current) / 1000;
+      if (art) {
+        if (PAGES[p].stage === 'pikachu') {
+          const tick = Math.floor(((now - pagesAtRef.current) / 1000) * FILM_FPS);
+          drawPikachuPage(ctx, art, tick);
+        } else {
+          const oakIdx = p - OAK_START;
+          drawOakPage(ctx, art, oakIdx, pageAge);
+          const cueState = oakCueRef.current;
+          if (cueState.page !== oakIdx) oakCueRef.current = { page: oakIdx, drop: false, call: false, back: false };
+          const c = oakCueRef.current;
+          if (oakIdx === 5 && pageAge >= REL_ORB && !c.drop) {
+            c.drop = true;
+            audio.orbThrow();
+          } else if (oakIdx === 5 && pageAge >= REL_CALL && !c.call) {
+            c.call = true;
+            audio.cry();
+          } else if (oakIdx === 9 && pageAge >= RET_ORB && !c.back) {
+            c.back = true;
+            audio.orbThrow();
           }
         }
-        // Fade up from the film's black while the story pages begin.
-        const fade = 1 - clamp01((now - pagesAtRef.current) / 320);
-        if (fade > 0) {
-          ctx.fillStyle = `rgba(0, 0, 0, ${fade.toFixed(3)})`;
-          ctx.fillRect(0, 0, 240, 160);
-        }
+      }
+      // Fade up from black while the story pages begin.
+      const fade = 1 - clamp01((now - pagesAtRef.current) / 320);
+      if (fade > 0) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${fade.toFixed(3)})`;
+        ctx.fillRect(0, 0, 240, 160);
       }
       raf = window.requestAnimationFrame(draw);
     };
@@ -457,17 +386,13 @@ export function OpeningScene({ audio, onFinish }: Props) {
     };
   }, [audio]);
 
-  const stageLabel = film
-    ? 'OPENING FILM · GENGAR vs. NIDORINO'
-    : current!.stage === 'pikachu'
-      ? 'THE WORLD OF POKéMON'
-      : 'PROFESSOR OAK';
-  const boxText = film ? FILM_CAPTIONS[filmBeat] : current!.text;
-  const shown = film ? boxText : boxText.slice(0, chars);
-  const ready = film || complete;
-  const speaker = film ? 'OPENING FILM' : current!.stage === 'oak' ? 'PROF. OAK' : null;
-  const liveLabel = film ? 'Opening film' : current!.stage === 'oak' ? 'Professor Oak' : 'Pokémon guide';
-  const lastPage = !film && page === PAGES.length - 1;
+  const stageLabel = current.stage === 'pikachu' ? 'THE WORLD OF POKéMON' : 'PROFESSOR OAK';
+  const boxText = current.text;
+  const shown = boxText.slice(0, chars);
+  const ready = complete;
+  const speaker = current.stage === 'oak' ? 'PROF. OAK' : null;
+  const liveLabel = current.stage === 'oak' ? 'Professor Oak' : 'Pokémon guide';
+  const lastPage = page === PAGES.length - 1;
 
   return (
     <div className="opening-layer" onClick={() => advanceRef.current()}>
@@ -501,9 +426,8 @@ export function OpeningScene({ audio, onFinish }: Props) {
           <p className="sr-only" aria-live="polite">{liveLabel}: {boxText}</p>
           <div className="opening-foot">
             <div className="opening-dots" aria-hidden="true">
-              <span className={film ? 'is-on' : 'is-done'} />
               {PAGES.map((_, i) => (
-                <span key={i} className={!film && i === page ? 'is-on' : !film && i < page ? 'is-done' : ''} />
+                <span key={i} className={i === page ? 'is-on' : i < page ? 'is-done' : ''} />
               ))}
             </div>
             <span className="opening-hint">

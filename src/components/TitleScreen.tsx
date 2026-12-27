@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawTitleScene } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
-import type { SaveSlotInfo } from '../game/logic';
+import { saveRecency, type SaveSlotInfo } from '../game/logic';
 import { PixelSprite } from './PixelSprite';
 import { OpeningScene } from './OpeningScene';
 
@@ -53,6 +53,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
     };
   }, [stage]);
 
+  // New journeys get Professor Oak's introduction before trainer setup; the film already played at boot.
   const startNew = () => {
     audio.unlock();
     audio.confirm();
@@ -82,9 +83,16 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
     setMenuIndex(0);
     setStage('menu');
   };
+  // Continue list: most recently saved journey first, so an older slot you played today is not buried.
   const usedSlots = slots
     .filter((s) => s.run)
-    .sort((a, b) => (a.slot === latestSlot ? -1 : b.slot === latestSlot ? 1 : a.slot - b.slot));
+    .sort((a, b) => {
+      const diff = saveRecency(b.run) - saveRecency(a.run);
+      if (diff !== 0) return diff;
+      if (a.slot === latestSlot) return -1;
+      if (b.slot === latestSlot) return 1;
+      return a.slot - b.slot;
+    });
   const menuOptions: Array<{ id: string; label: string; sub?: string; run: () => void }> = [
     ...usedSlots.map((s) => ({
       id: `slot-${s.slot}`,
@@ -100,6 +108,8 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
       run: () => { audio.unlock(); audio.ui(); setShowHelp(true); },
     },
   ];
+  // Save slots can change while the menu is open; keep the cursor on a real option.
+  const activeMenu = menuOptions.length ? Math.min(menuIndex, menuOptions.length - 1) : 0;
 
   // Title and menu keys: Enter / Space / Z confirm, arrows move the cursor, Esc goes back.
   useEffect(() => {
@@ -125,7 +135,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
         setMenuIndex((i) => (i + 1) % menuOptions.length);
       } else if (k === 'Enter' || k === ' ' || k === 'z' || k === 'Z') {
         e.preventDefault();
-        menuOptions[menuIndex % menuOptions.length]?.run();
+        menuOptions[activeMenu]?.run();
       } else if (k === 'Escape' || k === 'x' || k === 'X' || k === 'Backspace') {
         e.preventDefault();
         audio.cancel();
@@ -174,7 +184,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
                 key={o.id}
                 type="button"
                 role="menuitem"
-                className={`frt-opt ${i === menuIndex ? 'is-active' : ''}`}
+                className={`frt-opt ${i === activeMenu ? 'is-active' : ''}`}
                 onMouseEnter={() => setMenuIndex(i)}
                 onFocus={() => setMenuIndex(i)}
                 onClick={o.run}
@@ -304,7 +314,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
                 <h3>Battle</h3>
                 <ul>
                   <li>Weaken wild Pokémon, then throw a <b>Poké Ball</b></li>
-                  <li>Pick <b>TACTIC</b> in battle to use one Field Tactic per match</li>
+                  <li>Press <b>T</b> in battle (or the <b>TACTIC</b> tab) to use one Field Tactic per match</li>
                   <li><b>Aim for the Horn</b>: Electric moves hit Rock and Ground Pokémon hard</li>
                   <li><b>Counter Shield</b> and <b>Fast-Switch Momentum</b> unlock with more badges</li>
                 </ul>
@@ -325,6 +335,7 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
                   <li>Beat a Gym to earn a badge and unlock its Replay Gym rematch</li>
                   <li>Unlock caps and jackets for your Trainer Card</li>
                   <li>Use three save slots to try new teams and anime lines</li>
+                  <li>Turn on <b>Party Exp. Share</b>, the <b>Gen 4+ move split</b> or <b>Fairy matchups</b> in the <b>Options</b> tab of the Trainer Menu</li>
                 </ul>
               </section>
             </div>

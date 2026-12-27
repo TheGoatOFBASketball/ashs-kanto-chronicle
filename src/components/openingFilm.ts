@@ -323,11 +323,6 @@ export class FilmSim {
     private readonly cue: (c: FilmCue) => void = () => {},
   ) {}
 
-  /** Caption beat: 0 for the forest build-up (scenes 1-2), 1 for the fight (scene 3). */
-  get beat(): number {
-    return this.scene === 3 ? 1 : 0;
-  }
-
   private freshScene3(): Scene3 {
     return {
       phase: 'entrance',

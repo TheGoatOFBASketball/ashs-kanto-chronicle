@@ -26,7 +26,7 @@ import { BEHAVIOR, MOVE } from '../game/tilemeta';
 import { badgeFlag, buildScript, objectiveFor, runScript, type ScriptContext, type ScriptHost } from '../game/scripts';
 import { buildGymRematch, buildTrainerSetup, buildWildSetup } from '../game/trainers';
 import { doorEntityAt, signEntityAt, triggerEntityAt, warpEntityAt } from '../game/entities';
-import type { BattleOutcome, BattleSetup, BuildingDef, Creature, Dir, EpisodeDef, GameRun, ItemId, NpcDef, PickupDef, TriggerDef, WorldMap } from '../game/types';
+import { DEFAULT_OPTIONS, type BattleOutcome, type BattleSetup, type BuildingDef, type Creature, type Dir, type EpisodeDef, type GameOptions, type GameRun, type ItemId, type NpcDef, type PickupDef, type TriggerDef, type WorldMap } from '../game/types';
 import { BattleView } from './BattleView';
 import { PauseMenu } from './PauseMenu';
 import { PixelSprite } from './PixelSprite';
@@ -181,6 +181,7 @@ export function Adventure(props: Props) {
     if (!Array.isArray(run.seen)) run.seen = [];
     if (!Array.isArray(run.caught)) run.caught = [];
     if (!run.equipped) run.equipped = { cap: 'cap_kanto', jacket: 'jacket_kanto' };
+    if (!run.options) run.options = { ...DEFAULT_OPTIONS };
     let map = MAPS[run.mapId] ?? MAPS[START_POSITION.mapId];
     if (!MAPS[run.mapId]) {
       run.mapId = map.id;
@@ -336,7 +337,9 @@ export function Adventure(props: Props) {
       return;
     }
     dialogDoneRef.current = onDone ?? null;
-    const d: DialogState = { pages, page: 0, speaker };
+    // The speaker tab already shows the name, so drop a matching "Name: " prefix from each page.
+    const shown = speaker ? pages.map((p) => (p.startsWith(`${speaker}: `) ? p.slice(speaker.length + 2) : p)) : pages;
+    const d: DialogState = { pages: shown, page: 0, speaker };
     dialogRef.current = d;
     setDialog(d);
     applyMode('dialog');
@@ -374,7 +377,7 @@ export function Adventure(props: Props) {
       run.bag.revive -= 1;
       const target = run.party[idx];
       target.hp = Math.max(1, Math.floor(target.maxHp / 2));
-      audio.heal();
+      audio.useItem();
       saveNow();
       force();
       return `${speciesOf(target).name} woke up with ${target.hp} HP!`;
@@ -396,7 +399,7 @@ export function Adventure(props: Props) {
     run.bag[id] -= 1;
     const healed = Math.min(amount, target.maxHp - target.hp);
     target.hp += healed;
-    audio.heal();
+    audio.useItem();
     saveNow();
     force();
     return `${speciesOf(target).name} recovered ${healed} HP.`;
@@ -460,6 +463,14 @@ export function Adventure(props: Props) {
     const run = getRun();
     if (!run.cosmetics.includes(cap) || !run.cosmetics.includes(jacket)) return;
     run.equipped = { cap, jacket };
+    saveNow();
+    force();
+  }
+
+  /** Options tab: modern battle rules are saved with the journey. */
+  function setOption(key: keyof GameOptions, value: boolean) {
+    const run = getRun();
+    run.options = { ...DEFAULT_OPTIONS, ...(run.options ?? {}), [key]: value };
     saveNow();
     force();
   }
@@ -574,7 +585,7 @@ export function Adventure(props: Props) {
     p.moving = false;
     p.jumping = false;
     applyMode('battle');
-    audio.playMusic('battle');
+    audio.playMusic(setup.isGym ? 'battleGym' : 'battleTrainer');
     battleKeyRef.current += 1;
     setBattle({ setup, key: battleKeyRef.current });
     force();
@@ -596,7 +607,7 @@ export function Adventure(props: Props) {
     p.moving = false;
     p.jumping = false;
     applyMode('battle');
-    audio.playMusic('battle');
+    audio.playMusic('battleGym');
     battleKeyRef.current += 1;
     setBattle({ setup, key: battleKeyRef.current });
     force();
@@ -992,7 +1003,7 @@ export function Adventure(props: Props) {
     p.moving = false;
     p.jumping = false;
     applyMode('battle');
-    audio.playMusic('battle');
+    audio.playMusic('battleWild');
     battleKeyRef.current += 1;
     setBattle({ setup, key: battleKeyRef.current });
     force();
@@ -1534,6 +1545,7 @@ export function Adventure(props: Props) {
             seen={run.seen}
             caught={run.caught}
             badgeCount={run.badges.length}
+            options={run.options ?? DEFAULT_OPTIONS}
             audio={audio}
             onFinish={handleBattleFinish}
           />
@@ -1557,6 +1569,7 @@ export function Adventure(props: Props) {
             onEquip={equipGear}
             onReplayGym={replayGym}
             onWithdraw={withdrawFromBox}
+            onToggleOption={setOption}
           />
         )}
 
