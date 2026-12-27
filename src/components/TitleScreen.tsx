@@ -53,6 +53,14 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
     };
   }, [stage]);
 
+  // The title theme belongs to the title screen (title art and main menu). NEW JOURNEY
+  // opens Professor Oak's story pages, which have no background music, so the theme
+  // stops there; Back from trainer setup returns to the title art and starts it again.
+  useEffect(() => {
+    if (stage === 'opening') audio.stopMusic();
+    else if (stage === 'title') audio.playMusic('opening');
+  }, [audio, stage]);
+
   // New journeys get Professor Oak's introduction before trainer setup; the film already played at boot.
   const startNew = () => {
     audio.unlock();

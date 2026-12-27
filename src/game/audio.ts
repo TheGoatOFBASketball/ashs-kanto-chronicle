@@ -249,7 +249,10 @@ export class AudioEngine {
 
   /* ----------------------------- Music ----------------------------- */
 
-  /** Start a track. `from` is a start offset in seconds (used by the boot film cue to stay in sync). */
+  /**
+   * Start a track. `from` is a start offset in seconds (used by the boot film cue to stay in sync).
+   * Asking for the track that is already playing does nothing, so it keeps playing without a restart.
+   */
   playMusic(name: TrackName, from = 0): void {
     if (!this.ctx) {
       // Keep a single pending request, so the theme never starts twice before the first tap unlocks audio.
@@ -287,6 +290,9 @@ export class AudioEngine {
 
   stopMusic(): void {
     this.track = null;
+    // Drop a track that is still waiting for the first gesture, so unlock() cannot start it later.
+    this.pendingTrack = null;
+    this.pendingFrom = 0;
     this.playToken += 1;
     this.stopMusicSource();
     this.stopFanfares(0.15);

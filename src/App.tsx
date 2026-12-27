@@ -36,16 +36,11 @@ export default function App() {
   }, [refreshSlots]);
 
   // The boot film starts its FireRed cue itself (IntroFilm) at the film's current
-  // time; the original opening theme plays only on the title screen. This effect
-  // starts the title theme and arms sound unlock for the film.
+  // time. Browsers keep sound off until the first click or key press; unlock then
+  // so the film's music and sound effects can start. TitleScreen starts and stops
+  // the original opening theme, which plays only on the title screen.
   useEffect(() => {
-    if (screen === 'intro') {
-      // Browsers keep sound off until the first click or key press; unlock then
-      // so the film's music and sound effects can start.
-      audio.unlockOnFirstGesture();
-    } else if (screen === 'title') {
-      audio.playMusic('opening');
-    }
+    if (screen === 'intro') audio.unlockOnFirstGesture();
   }, [audio, screen]);
 
   const toggleMute = () => {
