@@ -1,0 +1,1 @@
+# ashs-kanto-chronicle
