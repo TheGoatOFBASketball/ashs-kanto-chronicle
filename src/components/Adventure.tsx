@@ -4,9 +4,13 @@ import { AudioEngine } from '../game/audio';
 import { MAPS, START_POSITION } from '../game/maps';
 import {
   BOND_HEAL_GAIN,
+  applyMedicine,
   createCreature,
   healParty,
+  heldGiftCheck,
   isBallItem,
+  medicineCheck,
+  relearnMove,
   speciesOf,
 } from '../game/logic';
 import { drawWorldPerson, drawWorldPikachu } from '../game/pixels';
@@ -27,7 +31,7 @@ import { BEHAVIOR, MOVE } from '../game/tilemeta';
 import { badgeFlag, buildScript, objectiveFor, runScript, type ScriptContext, type ScriptHost } from '../game/scripts';
 import { buildGymRematch, buildTrainerSetup, buildWildSetup } from '../game/trainers';
 import { doorEntityAt, signEntityAt, triggerEntityAt, warpEntityAt } from '../game/entities';
-import { DEFAULT_OPTIONS, type BattleOutcome, type BattleSetup, type BuildingDef, type Creature, type Dir, type EpisodeDef, type GameOptions, type GameRun, type ItemId, type NpcDef, type PickupDef, type TriggerDef, type WorldMap } from '../game/types';
+import { DEFAULT_OPTIONS, type BattleOutcome, type BattleSetup, type BuildingDef, type Creature, type Dir, type EpisodeDef, type GameOptions, type GameRun, type HeldItemId, type ItemId, type NpcDef, type PickupDef, type TriggerDef, type WorldMap } from '../game/types';
 import { BattleView } from './BattleView';
 import { PauseMenu } from './PauseMenu';
 import { PixelSprite } from './PixelSprite';
@@ -367,43 +371,81 @@ export function Adventure(props: Props) {
 
   /* --------------------------- Items / shop --------------------------- */
 
-  function useItemOutside(id: ItemId): string {
+  /**
+   * Uses a medicine on one party Pokémon (uid), or on the one that needs it most when no
+   * Pokémon is picked. Held items are given to the picked Pokémon instead.
+   */
+  function useItemOutside(id: ItemId, uid?: string): string {
     const run = getRun();
     const item = ITEMS[id];
     if (run.bag[id] <= 0) return `You have no ${item.name} left.`;
     if (isBallItem(id)) return `${item.name} can only be used in a wild battle.`;
-    if (id === 'revive') {
-      const idx = run.party.findIndex((c) => c.hp <= 0);
-      if (idx < 0) return 'None of your Pokémon have fainted. A Revive is not needed yet.';
-      run.bag.revive -= 1;
-      const target = run.party[idx];
-      target.hp = Math.max(1, Math.floor(target.maxHp / 2));
+    const picked = uid ? run.party.find((c) => c.uid === uid) : undefined;
+    if (uid && !picked) return 'That Pokémon is not in your party.';
+
+    if (item.held) {
+      if (!picked) return `${item.name} is a held item. Pick a Pokémon to hold it.`;
+      const problem = heldGiftCheck(picked, id);
+      if (problem) return problem;
+      run.bag[id] -= 1;
+      picked.heldItem = id as HeldItemId;
       audio.useItem();
       saveNow();
       force();
-      return `${speciesOf(target).name} woke up with ${target.hp} HP!`;
+      const effect = item.description.replace(/^A held item\.\s*/i, '');
+      return `${speciesOf(picked).name} now holds the ${item.name}. ${effect}`;
     }
-    const amount = id === 'potion' ? 30 : 70;
-    let best = -1;
-    let bestNeed = 0;
-    run.party.forEach((c, i) => {
-      if (c.hp > 0 && c.hp < c.maxHp) {
-        const need = (c.maxHp - c.hp) / c.maxHp;
-        if (need > bestNeed) {
-          bestNeed = need;
-          best = i;
-        }
+
+    let target = picked;
+    if (!target) {
+      const usable = run.party.filter((c) => medicineCheck(c, id) === null);
+      if (usable.length === 0) {
+        // Nothing can use it: explain why with the Pokémon that most likely needs it.
+        const sample = run.party.find((c) => c.hp <= 0) ?? run.party[0];
+        return (sample && medicineCheck(sample, id)) || `${item.name} cannot be used now.`;
       }
-    });
-    if (best < 0) return 'Every Pokémon in your party is already at full HP.';
-    const target = run.party[best];
+      // The most tired Pokémon that the item can help.
+      target = usable.reduce((best, c) => (c.hp / Math.max(1, c.maxHp) < best.hp / Math.max(1, best.maxHp) ? c : best), usable[0]);
+    }
+    const problem = medicineCheck(target, id);
+    if (problem) return problem;
     run.bag[id] -= 1;
-    const healed = Math.min(amount, target.maxHp - target.hp);
-    target.hp += healed;
+    const msg = applyMedicine(target, id);
     audio.useItem();
     saveNow();
     force();
-    return `${speciesOf(target).name} recovered ${healed} HP.`;
+    return msg;
+  }
+
+  /** Takes a held item back from a party Pokémon and puts it in the bag. */
+  function takeHeldItem(uid: string): string {
+    const run = getRun();
+    const target = run.party.find((c) => c.uid === uid);
+    if (!target) return 'That Pokémon is not in your party.';
+    if (!target.heldItem) return `${speciesOf(target).name} is not holding an item.`;
+    const heldId = target.heldItem;
+    delete target.heldItem;
+    run.bag[heldId] += 1;
+    audio.ui();
+    saveNow();
+    force();
+    return `Took the ${ITEMS[heldId].name} back from ${speciesOf(target).name}.`;
+  }
+
+  /** Move Reminder: teaches a Pokémon a move from its own learnset in place of one of its moves. */
+  function rememberMove(uid: string, moveId: string, forgetIndex: number | null): string {
+    const run = getRun();
+    const target = run.party.find((c) => c.uid === uid);
+    if (!target) return 'That Pokémon is not in your party.';
+    const before = target.moves.map((m) => m.id).join(',');
+    const msg = relearnMove(target, moveId, forgetIndex);
+    // A changed move list means the lesson worked: save and refresh the menu.
+    if (target.moves.map((m) => m.id).join(',') !== before) {
+      audio.confirm();
+      saveNow();
+      force();
+    }
+    return msg;
   }
 
   function setLead(index: number): string {
@@ -489,6 +531,25 @@ export function Adventure(props: Props) {
     saveNow();
     force();
     return `${speciesOf(mon).name} joined your party!`;
+  }
+
+  /** PC Box: swaps one party Pokémon with one boxed Pokémon. */
+  function swapBoxPokemon(partyUid: string, boxUid: string): string {
+    const run = getRun();
+    const pi = run.party.findIndex((c) => c.uid === partyUid);
+    const bi = run.box.findIndex((c) => c.uid === boxUid);
+    if (pi < 0 || bi < 0) return 'That Pokémon could not be found.';
+    const out = run.party[pi];
+    const inn = run.box[bi];
+    // Never leave the trainer with no Pokémon that can battle.
+    if (run.party.length === 1 && out.hp > 0 && inn.hp <= 0) {
+      return `${speciesOf(out).name} is your last healthy Pokémon. Keep it in your party.`;
+    }
+    run.party[pi] = inn;
+    run.box[bi] = out;
+    saveNow();
+    force();
+    return `${speciesOf(out).name} went to the PC Box. ${speciesOf(inn).name} joined your party!`;
   }
 
   function replayGym(gymId: string) {
@@ -1572,6 +1633,9 @@ export function Adventure(props: Props) {
             onEquip={equipGear}
             onReplayGym={replayGym}
             onWithdraw={withdrawFromBox}
+            onSwapBox={swapBoxPokemon}
+            onRememberMove={rememberMove}
+            onTakeItem={takeHeldItem}
             onToggleOption={setOption}
           />
         )}

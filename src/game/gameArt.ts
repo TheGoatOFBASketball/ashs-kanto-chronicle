@@ -228,6 +228,22 @@ const ITEM_FILE: Record<string, string> = {
   revive: 'revive',
   coin: 'coin',
   coins: 'coin',
+  fullrestore: 'fullrestore',
+  fullheal: 'fullheal',
+  antidote: 'antidote',
+  paralyzeheal: 'paralyzeheal',
+  burnheal: 'burnheal',
+  iceheal: 'iceheal',
+  awakening: 'awakening',
+  cheriberry: 'cheriberry',
+  chestoberry: 'chestoberry',
+  pechaberry: 'pechaberry',
+  sitrusberry: 'sitrusberry',
+  lumberry: 'lumberry',
+  magnet: 'magnet',
+  charcoal: 'charcoal',
+  mysticwater: 'mysticwater',
+  miracleseed: 'miracleseed',
 };
 
 /** FireRed item icon key for a game item or pickup kind. */

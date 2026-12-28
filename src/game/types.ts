@@ -21,16 +21,46 @@ export type Dir = 'up' | 'down' | 'left' | 'right';
 /** The three kinds of Ball that can be thrown in a wild battle. */
 export type BallKind = 'orb' | 'greatball' | 'ultraball';
 
-export type ItemId = BallKind | 'potion' | 'superpotion' | 'revive';
+/** Items a Pokémon can hold. Berries trigger once, and boosters raise one move type. */
+export type HeldItemId = 'cheriberry' | 'chestoberry' | 'pechaberry' | 'sitrusberry' | 'lumberry' | 'magnet' | 'charcoal' | 'mysticwater' | 'miracleseed';
+
+export type ItemId =
+  | BallKind
+  | 'potion'
+  | 'superpotion'
+  | 'revive'
+  | 'fullrestore'
+  | 'fullheal'
+  | 'antidote'
+  | 'paralyzeheal'
+  | 'burnheal'
+  | 'iceheal'
+  | 'awakening'
+  | HeldItemId;
 
 export type Bag = Record<ItemId, number>;
+
+/** Abilities in the game. Each species has at most one. */
+export type AbilityId = 'static' | 'poisonpoint' | 'blaze' | 'torrent' | 'overgrow' | 'swarm' | 'intimidate' | 'levitate';
+
+/** A berry that cures a status condition when its holder gets one. */
+export interface HeldEffect {
+  /** Status conditions this berry cures. 'all' cures any status condition. */
+  cures?: StatusCondition[] | 'all';
+  /** Heals this share of max HP once, when the holder's HP drops to half or less (Sitrus Berry). */
+  healPct?: number;
+  /** Boosts moves of this type while the item is held. */
+  element?: Element;
+  /** Damage multiplier for the boosted type (1.2 = 20% more damage). */
+  multiplier?: number;
+}
 
 /** Major status conditions. A Pokémon can have only one at a time. */
 export type StatusCondition = 'paralysis' | 'poison' | 'burn' | 'sleep' | 'freeze';
 
 export interface MoveEffect {
-  /** The five stage kinds match the keys of Stages. 'heal', 'drain' and 'status' are handled separately. */
-  kind: 'atk' | 'def' | 'spd' | 'acc' | 'eva' | 'heal' | 'drain' | 'status';
+  /** The five stage kinds match the keys of Stages. 'heal', 'drain', 'status' and 'confuse' are handled separately. */
+  kind: 'atk' | 'def' | 'spd' | 'acc' | 'eva' | 'heal' | 'drain' | 'status' | 'confuse';
   target: 'self' | 'foe';
   stages?: number;
   amount?: number;
@@ -54,6 +84,14 @@ export interface MoveDef {
   category?: 'physical' | 'special';
   /** Moves like Swift always hit, even when the user's accuracy is low or the foe's evasion is high. */
   alwaysHit?: boolean;
+  /** Number of hits for a multi-hit move: [min, max]. Undefined means one hit. */
+  hits?: [number, number];
+  /** Percent chance to make the target flinch, when this move hits before the target moves. */
+  flinch?: number;
+  /** Share of the damage dealt that the user takes back as recoil (0.25 = a quarter). */
+  recoil?: number;
+  /** Text after the user's name on the charge turn of a two-turn move, e.g. "took in sunlight!". */
+  charge?: string;
 }
 
 export interface LearnEntry {
@@ -127,6 +165,8 @@ export interface Creature {
   bond?: number;
   /** Major status condition. Absent when healthy; a Pokémon Center heal or a faint clears it. */
   status?: StatusCondition;
+  /** Held item. Berries trigger once and are used up; boosters stay held. */
+  heldItem?: HeldItemId;
 }
 
 export interface EquippedGear {
@@ -134,7 +174,7 @@ export interface EquippedGear {
   jacket: string;
 }
 
-export type TacticId = 'horn' | 'counter' | 'switch';
+export type TacticId = 'horn' | 'counter' | 'switch' | 'charge' | 'guard' | 'aura';
 
 export interface SignaturePhase {
   name: string;
@@ -153,12 +193,15 @@ export interface GameOptions {
   physicalSpecialSplit: boolean;
   /** When on, Fairy moves use the Gen 6+ type chart. */
   fairyMatchups: boolean;
+  /** When on, battle messages and pauses play in half the time. */
+  fastBattles: boolean;
 }
 
 export const DEFAULT_OPTIONS: GameOptions = {
   expShare: false,
   physicalSpecialSplit: false,
   fairyMatchups: false,
+  fastBattles: false,
 };
 
 export interface GameRun {

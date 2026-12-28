@@ -1,9 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { ITEMS, ITEM_ORDER, MOVES, TACTICS, elementColor } from '../game/data';
+import { ABILITIES, ITEMS, ITEM_ORDER, MOVES, TACTICS, abilityOfSpecies, elementColor } from '../game/data';
 import {
   STATUS_NAME,
   STATUS_TAG,
+  abilityOf,
   addBond,
+  applyMedicine,
   awardEvs,
   awardExp,
   bondCanHangOn,
@@ -16,18 +18,24 @@ import {
   checkEvolution,
   cloneBag,
   cloneCreature,
+  curesStatus,
   expToNext,
   firstAliveIndex,
   freshStages,
+  heldOf,
   isBallItem,
   isStageKind,
+  learnMove,
+  medicineCheck,
   moveHitChance,
   partyHasAlive,
   shiftStage,
   speciesOf,
   stageMult,
   statusDamage,
+  typeBoost,
   typeMultiplier,
+  type PendingMove,
 } from '../game/logic';
 import { drawCreature, drawPokeball } from '../game/pixels';
 import { artImg, drawItemIcon, drawMon } from '../game/gameArt';
@@ -52,7 +60,7 @@ interface Props {
   onFinish: (outcome: BattleOutcome) => void;
 }
 
-type BPhase = 'intro' | 'menu' | 'fight' | 'bag' | 'party' | 'tactic' | 'busy' | 'over';
+type BPhase = 'intro' | 'menu' | 'fight' | 'bag' | 'target' | 'party' | 'tactic' | 'learn' | 'busy' | 'over';
 
 interface BallFx {
   createdAt: number;
@@ -105,6 +113,21 @@ interface BState {
   participants: number[];
   /** Turns left asleep per Pokémon uid; the count is rolled when sleep starts. */
   sleepTurns: Record<string, number>;
+  /** Page of the battle bag (6 items per page). */
+  bagPage: number;
+  /** Medicine item waiting for a target in the party picker. */
+  targetItem: ItemId | null;
+  /** New move waiting for the player to pick a move to forget. */
+  learn: { uid: string; moveId: string } | null;
+  /** Two-turn move being charged, per side (move id), or null. */
+  charging: { player: string | null; foe: string | null };
+  /** Turns of confusion left, per side. 0 means not confused. */
+  confusion: { player: number; foe: number };
+  /** Sides that have already moved this turn, and sides that flinched (a flinch loses the turn). */
+  acted: { player: boolean; foe: boolean };
+  flinched: { player: boolean; foe: boolean };
+  /** Never Give Up! tactic: the next knockout hit on the player's active Pokémon leaves it at 1 HP. */
+  tacticGuard: boolean;
 }
 
 interface Focus {
@@ -113,6 +136,8 @@ interface Focus {
   bag: number;
   party: number;
   tactic: number;
+  target: number;
+  learn: number;
 }
 
 const STRUGGLE: MoveDef = {
@@ -125,10 +150,10 @@ const STRUGGLE: MoveDef = {
   description: 'A desperate tackle used when every move is out of PP.',
 };
 
-const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const rawPause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 const waitUntil = async (target: number) => {
   const ms = target - performance.now();
-  if (ms > 0) await pause(ms);
+  if (ms > 0) await rawPause(ms);
 };
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const now = () => performance.now();
@@ -149,6 +174,15 @@ const BALL_BREAK_AT = 1440;
 /** How long the evolution animation plays on the field sprite, and its slow white pulse period. */
 const EVOLVE_MS = 1300;
 const EVOLVE_PULSE_MS = 280;
+/** Battle bag page size: one page is the 2 x 3 item grid. Held items are not used in battle. */
+const BAG_PAGE_SIZE = 6;
+/** Items that can be used from the bag during a battle: everything except held items. */
+const BATTLE_ITEMS = ITEM_ORDER.filter((id) => !ITEMS[id].held);
+const BAG_PAGES = Math.ceil(BATTLE_ITEMS.length / BAG_PAGE_SIZE);
+/** A confused Pokémon hurts itself 1 turn in 3. Confusion lasts 2 to 4 turns; see inflictConfusion. */
+const CONFUSION_SELF_HIT = 0.33;
+/** How much faster messages and pauses play with the Fast battles option on. */
+const FAST_BATTLE_PACE = 0.5;
 
 // Paralysis halves Speed.
 const effSpeed = (c: Creature, st: Stages): number => {
@@ -183,10 +217,18 @@ function isRockOrGround(defender: Creature): boolean {
   return sp.element === 'Rock' || sp.element === 'Ground' || sp.secondary === 'Rock' || sp.secondary === 'Ground';
 }
 
-/** Effective type multiplier, including the Aim for the Horn tactic and the optional Fairy chart. */
+/** Effective type multiplier, including the Aim for the Horn tactic, Levitate and the optional Fairy chart. */
 function effectiveMultiplier(moveType: MoveDef['type'], defender: Creature, hornActive: boolean, fairyMatchups: boolean): number {
   if (hornActive && moveType === 'Electric' && isRockOrGround(defender)) return 2;
+  // Levitate makes its holder immune to Ground moves.
+  if (moveType === 'Ground' && abilityOf(defender) === 'levitate') return 0;
   return typeMultiplier(moveType, speciesOf(defender), fairyMatchups);
+}
+
+/** Damage a confused Pokémon does to itself: a 40-power typeless physical hit with its own stats. */
+function confusionSelfDamage(c: Creature): number {
+  const base = Math.floor((((2 * c.level) / 5 + 2) * 40 * c.atk) / Math.max(1, c.def) / 50) + 2;
+  return Math.max(1, Math.floor(base * (0.9 + Math.random() * 0.1)));
 }
 
 function calcDamage(
@@ -199,6 +241,7 @@ function calcDamage(
   hornActive: boolean,
   fairyMatchups: boolean,
   special: boolean,
+  boost: number,
 ): { damage: number; eff: number } {
   if (move.power <= 0) return { damage: 0, eff: 1 };
   const eff = effectiveMultiplier(move.type, defender, hornActive, fairyMatchups);
@@ -214,10 +257,10 @@ function calcDamage(
   const stab = speciesOf(attacker).element === move.type ? 1.25 : 1;
   const critMult = crit ? 1.5 : 1;
   const rand = 0.85 + Math.random() * 0.15;
-  return { damage: Math.max(1, Math.floor(base * stab * eff * critMult * rand)), eff };
+  return { damage: Math.max(1, Math.floor(base * stab * eff * critMult * rand * boost)), eff };
 }
 
-function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targetStages: Stages, fairyMatchups: boolean): MoveDef {
+function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targetStages: Stages, fairyMatchups: boolean, targetConfused = false): MoveDef {
   const usable = findUsableMoves(foe);
   if (usable.length === 0) return STRUGGLE;
   let best: MoveDef = MOVES[usable[0].inst.id];
@@ -226,7 +269,10 @@ function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targe
     const move = MOVES[inst.id];
     let score: number;
     if (move.power > 0) {
-      score = move.power * typeMultiplier(move.type, speciesOf(target), fairyMatchups) * (0.75 + Math.random() * 0.5);
+      // Levitate makes Ground moves useless, so the foe scores them at zero.
+      const immune = move.type === 'Ground' && abilityOf(target) === 'levitate';
+      const eff = immune ? 0 : typeMultiplier(move.type, speciesOf(target), fairyMatchups);
+      score = eff <= 0 ? 0 : move.power * eff * typeBoost(foe, move.type) * (0.75 + Math.random() * 0.5);
       if (speciesOf(foe).element === move.type) score *= 1.15;
     } else if (move.effect?.kind === 'heal') {
       score = foe.hp < foe.maxHp * 0.45 ? 90 : 8;
@@ -238,6 +284,10 @@ function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targe
       // 38 lets a 40-power STAB attack win most turns, while a stage move still shows up now and then.
       const useful = own ? st < 2 : st > -3;
       score = useful && foe.hp > foe.maxHp * 0.5 ? 38 : 4;
+    } else if (move.effect?.kind === 'confuse') {
+      // Confusion is worth a turn only when the target is not confused yet and can be hit by the move.
+      const works = !targetConfused && typeMultiplier(move.type, speciesOf(target), fairyMatchups) > 0;
+      score = works ? 42 * (0.75 + Math.random() * 0.5) : 0;
     } else if (move.effect?.kind === 'status' && move.effect.status) {
       // A status move is worth a turn only when it can actually affect the target.
       const status = move.effect.status;
@@ -296,6 +346,14 @@ function initialState(props: Props): BState {
     hangOnUsed: false,
     foeSignatureDone: false,
     sleepTurns,
+    bagPage: 0,
+    targetItem: null,
+    learn: null,
+    charging: { player: null, foe: null },
+    confusion: { player: 0, foe: 0 },
+    acted: { player: false, foe: false },
+    flinched: { player: false, foe: false },
+    tacticGuard: false,
   };
 }
 
@@ -312,7 +370,7 @@ export function BattleView(props: Props) {
   const mountRef = useRef(now());
   const [, force] = useReducer((n: number) => n + 1, 0);
   const [leaving, setLeaving] = useState(false);
-  const [focus, setFocus] = useState<Focus>({ menu: 0, moves: 0, bag: 0, party: 0, tactic: 0 });
+  const [focus, setFocus] = useState<Focus>({ menu: 0, moves: 0, bag: 0, party: 0, tactic: 0, target: 0, learn: 0 });
   const focusRef = useRef<Focus>(focus);
 
   const syncFocus = (next?: Partial<Focus>) => {
@@ -321,6 +379,11 @@ export function BattleView(props: Props) {
   };
 
   const b = () => bRef.current as BState;
+
+  // Fast battles: the same flow, with every message and pause in half the time.
+  const speedRef = useRef(1);
+  speedRef.current = props.options.fastBattles ? FAST_BATTLE_PACE : 1;
+  const pause = (ms: number) => rawPause(ms * speedRef.current);
 
   const say = async (text: string, ms = 750): Promise<void> => {
     const st = b();
@@ -423,6 +486,69 @@ export function BattleView(props: Props) {
     delete b().sleepTurns[c.uid];
   };
 
+  /** A status-cure berry (Cheri, Chesto, Pecha, Lum) cures its holder as soon as it can. */
+  const cureWithBerry = async (c: Creature, side: 'player' | 'foe'): Promise<void> => {
+    const item = c.heldItem ? ITEMS[c.heldItem] : undefined;
+    if (!item?.held?.cures || !curesStatus(item.held.cures, c.status)) return;
+    const status = c.status as StatusCondition;
+    c.status = undefined;
+    delete b().sleepTurns[c.uid];
+    c.heldItem = undefined;
+    audio.useItem();
+    force();
+    await say(`${labelFor(c, side)}'s ${item.name} cured its ${STATUS_NAME[status].toLowerCase()}!`, 850);
+  };
+
+  /** Sitrus Berry: heals its holder once when HP drops to half or less. */
+  const checkHeldBerry = async (c: Creature, side: 'player' | 'foe'): Promise<void> => {
+    const item = c.heldItem ? ITEMS[c.heldItem] : undefined;
+    const healPct = item?.held?.healPct;
+    if (!item || !healPct || c.hp <= 0 || c.hp > c.maxHp * 0.5) return;
+    const healed = Math.min(c.maxHp - c.hp, Math.max(1, Math.floor(c.maxHp * healPct)));
+    if (healed <= 0) return;
+    c.hp += healed;
+    c.heldItem = undefined;
+    audio.useItem();
+    force();
+    await say(`${labelFor(c, side)} ate its ${item.name} and restored ${healed} HP!`, 850);
+  };
+
+  /** Intimidate and other abilities that trigger when a Pokémon enters the field. */
+  const applyEntryAbility = async (entering: Creature, side: 'player' | 'foe'): Promise<void> => {
+    const st = b();
+    if (abilityOf(entering) !== 'intimidate') return;
+    const other = side === 'player' ? 'foe' : 'player';
+    const target = side === 'player' ? st.opp[st.oppIndex] : st.party[st.activeIndex];
+    const stages = side === 'player' ? st.oppStages : st.playerStages;
+    if (target.hp <= 0) return;
+    audio.statDown();
+    await say(`${speciesOf(entering).name}'s Intimidate!`, 700);
+    if (shiftStage(stages, 'atk', -1)) {
+      force();
+      await say(`${labelFor(target, other)}'s attack fell!`, 700);
+    } else {
+      await say(`${labelFor(target, other)}'s attack won't go any lower!`, 700);
+    }
+  };
+
+  /** Static and Poison Point: a physical hit can leave the attacker with a status condition. */
+  const contactAbility = async (
+    holder: Creature,
+    holderSide: 'player' | 'foe',
+    attacker: Creature,
+    attackerSide: 'player' | 'foe',
+  ): Promise<void> => {
+    const ability = abilityOf(holder);
+    if ((ability !== 'static' && ability !== 'poisonpoint') || holder.hp <= 0 || attacker.hp <= 0) return;
+    if (attacker.status) return;
+    const status: StatusCondition = ability === 'static' ? 'paralysis' : 'poison';
+    if (Math.random() >= 0.3 || !canInflictStatus(speciesOf(attacker), status)) return;
+    audio.statDown();
+    force();
+    await say(`${speciesOf(holder).name}'s ${ABILITIES[ability].name}!`, 650);
+    await inflictStatus(attacker, attackerSide, status);
+  };
+
   /** Puts a status condition on a battler. Returns true when it stuck. */
   const inflictStatus = async (
     target: Creature,
@@ -446,19 +572,46 @@ export function BattleView(props: Props) {
     audio.statDown();
     force();
     await say(STATUS_LINE[status](label), 850);
+    await cureWithBerry(target, targetSide);
+    return true;
+  };
+
+  /** Confuses a battler for 2 to 4 turns. Returns true when it worked. */
+  const inflictConfusion = async (target: Creature, targetSide: 'player' | 'foe', loud = false): Promise<boolean> => {
+    const st = b();
+    if (target.hp <= 0) return false;
+    const label = labelFor(target, targetSide);
+    if (st.confusion[targetSide] > 0) {
+      if (loud) await say(`${label} is already confused!`, 700);
+      return false;
+    }
+    // The counter runs down at the start of each turn, and the turn it reaches zero is the
+    // snap-out turn. Starting at 3 to 5 therefore gives 2 to 4 real turns of confusion.
+    st.confusion[targetSide] = 3 + Math.floor(Math.random() * 3);
+    audio.statDown();
+    force();
+    await say(`${label} became confused!`, 800);
     return true;
   };
 
   const executeMove = async (side: 'player' | 'foe', moveId: string): Promise<void> => {
     const st = b();
+    const other = side === 'player' ? 'foe' : 'player';
     const attacker = side === 'player' ? st.party[st.activeIndex] : st.opp[st.oppIndex];
     const defender = side === 'player' ? st.opp[st.oppIndex] : st.party[st.activeIndex];
     const move = MOVES[moveId] ?? STRUGGLE;
     const atkStages = side === 'player' ? st.playerStages : st.oppStages;
     const defStages = side === 'player' ? st.oppStages : st.playerStages;
     const attLabel = labelFor(attacker, side);
-    const defLabel = labelFor(defender, side === 'player' ? 'foe' : 'player');
+    const defLabel = labelFor(defender, other);
     const hornActive = side === 'player' && st.tacticUsed === 'horn';
+
+    // Flinch: a hit earlier this turn makes this Pokémon lose its move.
+    if (st.flinched[side]) {
+      st.flinched[side] = false;
+      await say(`${attLabel} flinched!`, 650);
+      return;
+    }
 
     // Status conditions can stop a move before it starts. A move that never happens costs no PP.
     if (attacker.status === 'sleep') {
@@ -484,14 +637,64 @@ export function BattleView(props: Props) {
       return;
     }
 
-    const inst = attacker.moves.find((m) => m.id === moveId && m.pp > 0);
-    if (inst) inst.pp = Math.max(0, inst.pp - 1);
+    // Confusion: a confused Pokémon may hurt itself instead of moving. The count runs down each turn.
+    if (st.confusion[side] > 0) {
+      st.confusion[side] -= 1;
+      if (st.confusion[side] <= 0) {
+        st.confusion[side] = 0;
+        audio.ui();
+        await say(`${attLabel} snapped out of confusion!`, 650);
+      } else {
+        await say(`${attLabel} is confused!`, 420);
+        if (Math.random() < CONFUSION_SELF_HIT) {
+          const selfDmg = confusionSelfDamage(attacker);
+          attacker.hp = Math.max(0, attacker.hp - selfDmg);
+          if (side === 'player') st.fx.playerHitAt = now();
+          else st.fx.enemyHitAt = now();
+          audio.hit(false);
+          force();
+          await pause(260);
+          await say('It hurt itself in its confusion!', 750);
+          if (attacker.hp <= 0) {
+            clearStatus(attacker);
+            audio.faint();
+            await say(`${attLabel} fainted!`, 800);
+          } else {
+            await checkHeldBerry(attacker, side);
+          }
+          return;
+        }
+      }
+    }
+
+    // A two-turn move spends its PP on the charge turn; the release turn is free.
+    const releasing = st.charging[side] === moveId;
+    if (releasing) {
+      st.charging[side] = null;
+    } else {
+      const inst = attacker.moves.find((m) => m.id === moveId && m.pp > 0);
+      if (inst) inst.pp = Math.max(0, inst.pp - 1);
+    }
 
     await say(`${attLabel} used ${move.name}!`, 420);
     if (side === 'player') st.fx.playerLungeAt = now();
     else st.fx.enemyLungeAt = now();
     force();
     await pause(130);
+
+    // Two-turn moves (Solar Beam, Sky Attack, Dig): the first turn charges up, the next releases.
+    if (move.charge && !releasing) {
+      st.charging[side] = move.id;
+      force();
+      await say(`${attLabel} ${move.charge}`, 800);
+      return;
+    }
+
+    // A Pokémon that dug underground cannot be hit by most moves.
+    if (move.power > 0 && !move.alwaysHit && st.charging[other] === 'dig') {
+      await say(`${defLabel} is underground!`, 650);
+      return;
+    }
 
     // Moves that target the user (buffs, healing) always land.
     const selfTarget = move.effect?.target === 'self';
@@ -501,8 +704,8 @@ export function BattleView(props: Props) {
       move.effect?.kind === 'status' &&
       effectiveMultiplier(move.type, defender, hornActive, props.options.fairyMatchups) <= 0;
 
-    // Bond perk: a partner with high bond can read a foe's move and dodge it.
-    if (side === 'foe' && !selfTarget) {
+    // Bond perk: a partner with high bond can read a foe's move and dodge it. Moves that never miss cannot be dodged.
+    if (side === 'foe' && !selfTarget && !move.alwaysHit) {
       const dodge = bondEvadeBonus(bondOf(defender));
       if (dodge > 0 && Math.random() < dodge) {
         audio.ui();
@@ -511,9 +714,12 @@ export function BattleView(props: Props) {
       }
     }
 
+    // Overcharge tactic: the player's Electric moves never miss.
+    const overcharged = side === 'player' && st.tacticUsed === 'charge' && move.type === 'Electric';
+
     // Hit check: the move's accuracy, raised by the attacker's accuracy stage and divided
     // by the defender's evasion stage. Moves that never miss skip this roll.
-    if (!selfTarget && !move.alwaysHit && !statusIgnored) {
+    if (!selfTarget && !move.alwaysHit && !statusIgnored && !overcharged) {
       const hitChance = moveHitChance(move.accuracy, atkStages.acc, defStages.eva);
       if (Math.random() * 100 >= hitChance) {
         await say(`${attLabel}'s attack missed!`, 650);
@@ -543,6 +749,10 @@ export function BattleView(props: Props) {
         await inflictStatus(defender, side === 'player' ? 'foe' : 'player', effect.status, true);
         return;
       }
+      if (effect.kind === 'confuse') {
+        await inflictConfusion(defender, side === 'player' ? 'foe' : 'player', true);
+        return;
+      }
       const targetStages = effect.target === 'self' ? atkStages : defStages;
       if (!isStageKind(effect.kind)) return;
       const statName = STAT_LABEL[effect.kind];
@@ -561,57 +771,89 @@ export function BattleView(props: Props) {
       return;
     }
 
-    // Damaging moves.
-    const critChance = 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0);
-    const crit = Math.random() < critChance;
-    const { damage, eff } = calcDamage(
-      attacker,
-      defender,
-      move,
-      atkStages.atk,
-      defStages.def,
-      crit,
-      hornActive,
-      props.options.fairyMatchups,
-      props.options.physicalSpecialSplit && move.category === 'special',
-    );
-
-    if (eff <= 0) {
-      await say(`It doesn't affect ${defLabel}...`, 800);
-      return;
-    }
-
+    // Damaging moves. Multi-hit moves (Twineedle, Pin Missile) land 2 to 5 separate hits.
+    const hitCount = move.hits ? move.hits[0] + Math.floor(Math.random() * (move.hits[1] - move.hits[0] + 1)) : 1;
+    const boost = typeBoost(attacker, move.type);
+    const baseCrit = 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0);
+    // Overcharge tactic: Electric moves land critical hits 25% of the time.
+    const critChance = overcharged ? Math.max(0.25, baseCrit) : baseCrit;
     // Counter Shield: foe damage drops by 40% for 3 turns and some bounces back.
     const shieldActive = side === 'foe' && st.counterTurnsLeft > 0;
-    let finalDamage = damage;
+    let totalDamage = 0;
     let reflected = 0;
-    if (shieldActive) {
-      finalDamage = Math.max(1, Math.floor(damage * 0.6));
-      reflected = Math.max(1, Math.floor(finalDamage * 0.25));
-    }
-
-    // Bond perk: at bond 80+ a partner can hang on at 1 HP, once per battle.
+    let hitsDone = 0;
+    let anyCrit = false;
+    let lastEff = 1;
     let hungOn = false;
-    if (side === 'foe' && defender.hp - finalDamage <= 0 && !st.hangOnUsed && bondCanHangOn(bondOf(defender))) {
-      hungOn = true;
-      st.hangOnUsed = true;
+    let guarded = false;
+
+    for (let h = 0; h < hitCount; h += 1) {
+      if (defender.hp <= 0) break;
+      const crit = Math.random() < critChance;
+      const { damage, eff } = calcDamage(
+        attacker,
+        defender,
+        move,
+        atkStages.atk,
+        defStages.def,
+        crit,
+        hornActive,
+        props.options.fairyMatchups,
+        props.options.physicalSpecialSplit && move.category === 'special',
+        boost,
+      );
+      lastEff = eff;
+      if (eff <= 0) {
+        if (h === 0) {
+          await say(`It doesn't affect ${defLabel}...`, 800);
+          return;
+        }
+        break;
+      }
+      let finalDamage = damage;
+      if (shieldActive) {
+        finalDamage = Math.max(1, Math.floor(damage * 0.6));
+        reflected += Math.max(1, Math.floor(finalDamage * 0.25));
+      }
+      // Bond perk: at bond 80+ a partner can hang on at 1 HP, once per battle.
+      // The Never Give Up! tactic does the same for any partner, once per battle.
+      if (side === 'foe' && defender.hp - finalDamage <= 0 && !hungOn && !guarded) {
+        if (!st.hangOnUsed && bondCanHangOn(bondOf(defender))) {
+          hungOn = true;
+          st.hangOnUsed = true;
+        } else if (st.tacticGuard) {
+          guarded = true;
+          st.tacticGuard = false;
+        }
+      }
+      if (hungOn || guarded) defender.hp = 1;
+      else defender.hp = Math.max(0, defender.hp - finalDamage);
+      totalDamage += finalDamage;
+      hitsDone += 1;
+      anyCrit = anyCrit || crit;
+      if (side === 'player') st.fx.enemyHitAt = now();
+      else st.fx.playerHitAt = now();
+      force();
+      audio.hit(hungOn || guarded || eff > 1 || crit);
+      await pause(hitCount > 1 ? 190 : 260);
+      if (hungOn || guarded) break;
+      // Static and Poison Point: a physical hit can leave the attacker with a status condition.
+      if (move.category !== 'special') await contactAbility(defender, other, attacker, side);
+      // A Sitrus Berry triggers between hits, so a 2-hit move can still trigger it after the first hit.
+      await checkHeldBerry(defender, other);
     }
+    if (hitsDone === 0) return;
 
-    if (hungOn) defender.hp = 1;
-    else defender.hp = Math.max(0, defender.hp - finalDamage);
-
-    if (side === 'player') st.fx.enemyHitAt = now();
-    else st.fx.playerHitAt = now();
-    force();
-    audio.hit(hungOn || eff > 1 || crit);
-    await pause(260);
-    if (crit) await say('A critical hit!', 480);
-    if (eff > 1) await say(hornActive && move.type === 'Electric' && typeMultiplier(move.type, speciesOf(defender), props.options.fairyMatchups) <= 1 ? 'Aim for the Horn! It is super effective!' : "It's super effective!", 520);
-    else if (eff < 1) await say("It's not very effective...", 500);
-    else if (!crit) await pause(140);
+    if (anyCrit) await say('A critical hit!', 480);
+    if (hitsDone > 1) await say(`Hit ${hitsDone} times!`, 600);
+    if (lastEff > 1) await say(hornActive && move.type === 'Electric' && typeMultiplier(move.type, speciesOf(defender), props.options.fairyMatchups) <= 1 ? 'Aim for the Horn! It is super effective!' : "It's super effective!", 520);
+    else if (lastEff < 1) await say("It's not very effective...", 500);
+    else if (!anyCrit && hitsDone === 1) await pause(140);
 
     if (hungOn) {
       await say(`${defLabel} hung on with 1 HP! Its bond with you kept it standing!`, 1150);
+    } else if (guarded) {
+      await say(`${defLabel} held on with 1 HP! It never gives up!`, 1050);
     } else if (defender.hp <= 0) {
       clearStatus(defender);
       audio.faint();
@@ -619,14 +861,19 @@ export function BattleView(props: Props) {
     }
 
     // Drain moves heal the attacker for part of the damage dealt.
-    if (move.effect?.kind === 'drain' && attacker.hp > 0 && attacker.hp < attacker.maxHp && !hungOn) {
-      const drained = Math.min(attacker.maxHp - attacker.hp, Math.max(1, Math.floor(finalDamage * (move.effect.amount ?? 0.5))));
+    if (move.effect?.kind === 'drain' && attacker.hp > 0 && attacker.hp < attacker.maxHp && !hungOn && !guarded) {
+      const drained = Math.min(attacker.maxHp - attacker.hp, Math.max(1, Math.floor(totalDamage * (move.effect.amount ?? 0.5))));
       if (drained > 0) {
         attacker.hp += drained;
         if (side === 'player') audio.useItem();
         force();
         await say(`${attLabel} drained ${drained} HP!`, 650);
       }
+    }
+
+    // Flinch: a move like Hyper Fang can make a foe that has not moved yet lose its turn.
+    if (move.flinch && defender.hp > 0 && !st.acted[other] && Math.random() * 100 < move.flinch) {
+      st.flinched[other] = true;
     }
 
     // Secondary effects: some damaging moves leave a status condition or change a stat.
@@ -637,6 +884,8 @@ export function BattleView(props: Props) {
       const targetSide = side === 'player' ? 'foe' : 'player';
       if (secondary.kind === 'status' && secondary.status) {
         await inflictStatus(defender, targetSide, secondary.status);
+      } else if (secondary.kind === 'confuse') {
+        await inflictConfusion(defender, targetSide);
       } else if (isStageKind(secondary.kind)) {
         const kind = secondary.kind;
         const own = secondary.target === 'self';
@@ -654,6 +903,25 @@ export function BattleView(props: Props) {
             750,
           );
         }
+      }
+    }
+
+    // Recoil moves (Take Down) hurt the user for a share of the damage dealt.
+    if (move.recoil && totalDamage > 0 && attacker.hp > 0) {
+      const recoil = Math.max(1, Math.floor(totalDamage * move.recoil));
+      attacker.hp = Math.max(0, attacker.hp - recoil);
+      if (side === 'player') st.fx.playerHitAt = now();
+      else st.fx.enemyHitAt = now();
+      audio.hit(false);
+      force();
+      await pause(220);
+      await say(`${attLabel} is hit by the recoil!`, 750);
+      if (attacker.hp <= 0) {
+        clearStatus(attacker);
+        audio.faint();
+        await say(`${attLabel} fainted!`, 800);
+      } else {
+        await checkHeldBerry(attacker, side);
       }
     }
 
@@ -705,6 +973,8 @@ export function BattleView(props: Props) {
         await say(`${label} fainted!`, 800);
         return;
       }
+      // A Sitrus Berry can trigger after poison or burn damage.
+      await checkHeldBerry(target, side);
     }
   };
 
@@ -713,6 +983,10 @@ export function BattleView(props: Props) {
   const handlePlayerFaint = async (): Promise<void> => {
     const st = b();
     st.counterTurnsLeft = 0;
+    // Switching out or fainting ends two-turn charges and confusion.
+    st.charging.player = null;
+    st.confusion.player = 0;
+    st.flinched.player = false;
     if (partyHasAlive(st.party)) {
       st.phase = 'party';
       st.busy = false;
@@ -744,7 +1018,12 @@ export function BattleView(props: Props) {
     if (totalExp > 0) {
       const active = st.party[st.activeIndex];
       const msgs: string[] = [];
-      if (active.hp > 0) msgs.push(...awardExp(active, totalExp));
+      const pending: PendingMove[] = [];
+      if (active.hp > 0) {
+        const gain = awardExp(active, totalExp);
+        msgs.push(...gain.messages);
+        pending.push(...gain.pending);
+      }
       // Exp. Share is off by default (Options): then only the Pokémon that battled gain EXP.
       const battlers = new Set(st.participants.filter((i) => i !== st.activeIndex));
       const receivers = new Set<number>(battlers);
@@ -758,13 +1037,29 @@ export function BattleView(props: Props) {
         const c = st.party[i];
         if (!c || c.hp <= 0) continue;
         if (!battlers.has(i)) shared = true;
-        msgs.push(...awardExp(c, Math.floor(totalExp * (battlers.has(i) ? 0.5 : 0.25))));
+        const gain = awardExp(c, Math.floor(totalExp * (battlers.has(i) ? 0.5 : 0.25)));
+        msgs.push(...gain.messages);
+        pending.push(...gain.pending);
       }
       if (shared) msgs.push('Exp. Share spread EXP to the whole party!');
       for (const msg of msgs) {
         if (msg.includes('grew to')) audio.levelUp();
         force();
         await say(msg, msg.includes('grew to') || msg.includes('learned') ? 900 : 620);
+      }
+      // New moves: the player picks which move to forget, so no move is lost on its own.
+      for (const p of pending) {
+        const mon = st.party.find((c) => c.uid === p.uid);
+        const move = MOVES[p.moveId];
+        if (!mon || mon.hp <= 0 || !move || mon.moves.some((m) => m.id === p.moveId)) continue;
+        if (mon.moves.length < 4) {
+          force();
+          await say(learnMove(mon, p.moveId, null), 900);
+          continue;
+        }
+        const forget = await chooseMoveToForget(mon, p.moveId);
+        force();
+        await say(learnMove(mon, p.moveId, forget), 950);
       }
     }
     // Evolution happens right away, so Pokémon can evolve in the middle of a battle.
@@ -779,7 +1074,8 @@ export function BattleView(props: Props) {
         st.message = `What? ${cs.name} is evolving!`;
         force();
         audio.evolve();
-        await pause(onField ? EVOLVE_MS : 900);
+        // The glow on the sprite runs in real time, so its wait is not shortened by Fast battles.
+        await (onField ? rawPause(EVOLVE_MS) : pause(900));
         const evoMsg = checkEvolution(c);
         if (onField) st.fx.evolveAt = -9999;
         if (!evoMsg) break;
@@ -792,10 +1088,45 @@ export function BattleView(props: Props) {
     }
   };
 
+  /* ------------------------- Move learning ------------------------- */
+
+  const learnRef = useRef<((forget: number | null) => void) | null>(null);
+
+  /** Opens the move-learning picker for a Pokémon with four moves and waits for the player's choice. */
+  const chooseMoveToForget = (mon: Creature, moveId: string): Promise<number | null> =>
+    new Promise((resolve) => {
+      const st = b();
+      learnRef.current = resolve;
+      st.learn = { uid: mon.uid, moveId };
+      st.phase = 'learn';
+      st.busy = false;
+      st.notice = '';
+      syncFocus({ learn: 0 });
+      force();
+    });
+
+  /** Applies the player's choice: the index of the move to forget, or null to skip the new move. */
+  const resolveLearn = (forget: number | null): void => {
+    const st = b();
+    if (st.phase !== 'learn' || !learnRef.current) return;
+    audio.confirm();
+    const done = learnRef.current;
+    learnRef.current = null;
+    st.learn = null;
+    st.phase = 'busy';
+    st.busy = true;
+    force();
+    done(forget);
+  };
+
   const handleOppFaint = async (): Promise<void> => {
     const st = b();
     // EXP, level-ups and evolution happen the moment a foe faints (FireRed style).
     await awardFaintExp(st.opp[st.oppIndex]);
+    // The next foe enters fresh: no leftover charge or confusion from the last one.
+    st.charging.foe = null;
+    st.confusion.foe = 0;
+    st.flinched.foe = false;
     const next = st.opp.findIndex((c, i) => i > st.oppIndex && c.hp > 0);
     if (next >= 0) {
       st.oppIndex = next;
@@ -803,6 +1134,7 @@ export function BattleView(props: Props) {
       force();
       await pause(250);
       await say(`${st.setup.opponentName} sent out ${speciesOf(st.opp[next]).name}!`, 700);
+      await applyEntryAbility(st.opp[next], 'foe');
       toMenu();
       return;
     }
@@ -841,6 +1173,24 @@ export function BattleView(props: Props) {
     finish('win');
   };
 
+  /**
+   * Handles fainted battlers after a turn. A fainted foe is resolved first (EXP, the next foe
+   * or victory), then a fainted partner. This keeps recoil double knockouts in the right order:
+   * a fainted foe never stays on the field, and a victory is never replaced by a faint.
+   */
+  const resolveFaints = async (): Promise<void> => {
+    const st = b();
+    if (st.opp[st.oppIndex].hp <= 0) await handleOppFaint();
+    if (st.phase === 'over') return;
+    if (st.party[st.activeIndex].hp <= 0) await handlePlayerFaint();
+  };
+
+  /** The foe's next move: a charged two-turn move is released, otherwise AI picks the best move. */
+  const foeNextMove = (st: BState, foe: Creature, me: Creature): MoveDef => {
+    if (st.charging.foe && MOVES[st.charging.foe]) return MOVES[st.charging.foe];
+    return chooseFoeMove(foe, me, st.oppStages, st.playerStages, props.options.fairyMatchups, st.confusion.player > 0);
+  };
+
   const enemyFreeHit = async (): Promise<void> => {
     const st = b();
     const foe = st.opp[st.oppIndex];
@@ -849,23 +1199,18 @@ export function BattleView(props: Props) {
       await handleOppFaint();
       return;
     }
-    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages, props.options.fairyMatchups);
+    // A free hit is a new turn for flinch purposes.
+    st.acted = { player: false, foe: false };
+    st.flinched = { player: false, foe: false };
+    const foeMove = foeNextMove(st, foe, me);
     await executeMove('foe', foeMove.id);
-    if (me.hp <= 0) {
-      await handlePlayerFaint();
-      return;
-    }
-    if (foe.hp <= 0) {
-      await handleOppFaint();
+    if (foe.hp <= 0 || me.hp <= 0) {
+      await resolveFaints();
       return;
     }
     await endOfTurn();
-    if (st.party[st.activeIndex].hp <= 0) {
-      await handlePlayerFaint();
-      return;
-    }
-    if (st.opp[st.oppIndex].hp <= 0) {
-      await handleOppFaint();
+    if (st.party[st.activeIndex].hp <= 0 || st.opp[st.oppIndex].hp <= 0) {
+      await resolveFaints();
       return;
     }
     st.turns += 1;
@@ -873,6 +1218,26 @@ export function BattleView(props: Props) {
   };
 
   /* --------------------------- Player turns -------------------------- */
+
+  /** Ends a normal player turn: a charged two-turn move releases right away, otherwise the menu opens. */
+  const endPlayerTurn = (): void => {
+    const st = b();
+    const me = st.party[st.activeIndex];
+    if (st.charging.player && me.hp > 0) {
+      // The PP was spent on the charge turn, so the release goes ahead even when PP is now 0.
+      const inst = me.moves.find((m) => m.id === st.charging.player);
+      if (inst) {
+        st.phase = 'fight';
+        st.busy = false;
+        st.notice = '';
+        force();
+        void playerUseMove(-1);
+        return;
+      }
+      st.charging.player = null;
+    }
+    toMenu();
+  };
 
   const playerUseMove = async (moveIndex: number): Promise<void> => {
     const st = b();
@@ -883,14 +1248,20 @@ export function BattleView(props: Props) {
 
     const me = st.party[st.activeIndex];
     const foe = st.opp[st.oppIndex];
-    const myMove: MoveDef = moveIndex >= 0 ? MOVES[me.moves[moveIndex].id] : STRUGGLE;
-    const foeMove = chooseFoeMove(foe, me, st.oppStages, st.playerStages, props.options.fairyMatchups);
+    // A Pokémon that is charging a two-turn move must release it before it can pick another move.
+    const charged = st.charging.player;
+    const myMove: MoveDef = charged && MOVES[charged] ? MOVES[charged] : moveIndex >= 0 ? MOVES[me.moves[moveIndex].id] : STRUGGLE;
+    const foeMove = foeNextMove(st, foe, me);
 
     const myPriority = myMove.priority ?? 0;
     const foePriority = foeMove.priority ?? 0;
     const mySpeed = effSpeed(me, st.playerStages);
     const foeSpeed = effSpeed(foe, st.oppStages);
     const foeFirst = foePriority > myPriority || (foePriority === myPriority && foeSpeed > mySpeed);
+
+    // New turn: nobody has flinched yet.
+    st.acted = { player: false, foe: false };
+    st.flinched = { player: false, foe: false };
 
     const order: Array<'player' | 'foe'> = foeFirst ? ['foe', 'player'] : ['player', 'foe'];
     for (const side of order) {
@@ -902,20 +1273,17 @@ export function BattleView(props: Props) {
       } else {
         await executeMove('foe', foeMove.id);
       }
+      st.acted[side] = true;
     }
 
     // Poison and burn hurt at the end of the turn, unless the battle just ended.
     if (st.opp[st.oppIndex].hp > 0 && st.party[st.activeIndex].hp > 0) await endOfTurn();
-    if (st.party[st.activeIndex].hp <= 0) {
-      await handlePlayerFaint();
-      return;
-    }
-    if (st.opp[st.oppIndex].hp <= 0) {
-      await handleOppFaint();
+    if (st.party[st.activeIndex].hp <= 0 || st.opp[st.oppIndex].hp <= 0) {
+      await resolveFaints();
       return;
     }
     st.turns += 1;
-    toMenu();
+    endPlayerTurn();
   };
 
   const openFight = () => {
@@ -934,8 +1302,22 @@ export function BattleView(props: Props) {
     audio.ui();
     st.phase = 'bag';
     st.notice = '';
-    st.bagHover = ITEM_ORDER[0];
+    st.bagPage = 0;
+    st.bagHover = BATTLE_ITEMS[0];
     syncFocus({ bag: 0 });
+    force();
+  };
+
+  /** Flips the battle bag to another page of the 2 x 3 item grid. */
+  const turnBagPage = (delta: number) => {
+    const st = b();
+    const next = clamp(st.bagPage + delta, 0, BAG_PAGES - 1);
+    if (next === st.bagPage) return;
+    st.bagPage = next;
+    st.notice = '';
+    st.bagHover = BATTLE_ITEMS[next * BAG_PAGE_SIZE];
+    syncFocus({ bag: 0 });
+    audio.ui();
     force();
   };
 
@@ -991,14 +1373,26 @@ export function BattleView(props: Props) {
     st.notice = '';
     audio.confirm();
     force();
+    const me = st.party[st.activeIndex];
     if (id === 'horn') {
       await say('Aim for the Horn! Pikachu will target weak points - Electric moves now hit Rock and Ground Pokémon hard!', 1250);
     } else if (id === 'counter') {
       st.counterTurnsLeft = 3;
       await say('Counter Shield! Pikachu spins an electric shield. Foe damage drops for 3 turns, and some damage bounces back!', 1250);
-    } else {
+    } else if (id === 'switch') {
       st.switchMomentum = true;
       await say('Fast-Switch Momentum! Your next switch will be fast and free, and your partner will get a Speed boost!', 1250);
+    } else if (id === 'charge') {
+      await say(`${speciesOf(me).name} is overcharged! Electric moves cannot miss and land critical hits 25% of the time!`, 1300);
+    } else if (id === 'guard') {
+      st.tacticGuard = true;
+      await say('Never Give Up! Your partner will hold on with 1 HP the first time a hit would knock it out!', 1300);
+    } else {
+      // Champion's Aura: cure the active Pokémon and raise all five of its stages by 1.
+      if (me.status) clearStatus(me);
+      (Object.keys(STAT_LABEL) as Array<keyof Stages>).forEach((k) => shiftStage(st.playerStages, k, 1));
+      force();
+      await say(`Champion's Aura! ${speciesOf(me).name}'s attack, defense, speed, accuracy and evasion rose!`, 1400);
     }
     toMenu();
   };
@@ -1039,6 +1433,10 @@ export function BattleView(props: Props) {
     st.forcedSwitch = false;
     st.playerStages = freshStages();
     st.counterTurnsLeft = 0;
+    // Switching out clears two-turn charges, confusion and flinch.
+    st.charging.player = null;
+    st.confusion.player = 0;
+    st.flinched.player = false;
 
     if (forced) {
       st.busy = true;
@@ -1048,6 +1446,7 @@ export function BattleView(props: Props) {
       st.message = `Go! ${speciesOf(target).name}!`;
       force();
       await pause(650);
+      await applyEntryAbility(target, 'player');
       toMenu();
       return;
     }
@@ -1065,87 +1464,92 @@ export function BattleView(props: Props) {
       st.playerStages = { ...freshStages(), spd: 1 };
       await say(`Go! ${speciesOf(target).name}! Fast-Switch Momentum!`, 800);
       await say(`No free hit for the foe, and ${speciesOf(target).name}'s speed rose!`, 950);
+      await applyEntryAbility(target, 'player');
       st.turns += 1;
       toMenu();
       return;
     }
 
     await say(`Go! ${speciesOf(target).name}!`, 600);
+    await applyEntryAbility(target, 'player');
     await enemyFreeHit();
   };
 
+  /** Opens the party picker for a medicine item from the battle bag. */
+  const selectBagItem = (itemId: ItemId): void => {
+    const st = b();
+    if (st.busy || st.phase !== 'bag' || st.bag[itemId] <= 0) return;
+    if (isBallItem(itemId)) {
+      void useItem(itemId);
+      return;
+    }
+    audio.ui();
+    st.phase = 'target';
+    st.targetItem = itemId;
+    st.notice = '';
+    const idx = st.party.findIndex((c) => medicineCheck(c, itemId) === null);
+    syncFocus({ target: idx >= 0 ? idx : 0 });
+    force();
+  };
+
+  /** Back from the target picker to the bag page the player came from. */
+  const closeTargetPicker = (): void => {
+    const st = b();
+    if (st.phase !== 'target') return;
+    audio.cancel();
+    st.phase = 'bag';
+    st.targetItem = null;
+    st.notice = '';
+    force();
+  };
+
+  /** Uses a medicine item from the battle bag on the chosen party member. It costs the turn. */
+  const useBattleItem = async (itemId: ItemId, targetIndex: number): Promise<void> => {
+    const st = b();
+    if (st.busy || st.phase !== 'target' || !st.targetItem) return;
+    const target = st.party[targetIndex];
+    if (!target || st.bag[itemId] <= 0) return;
+    const problem = medicineCheck(target, itemId);
+    if (problem) {
+      audio.cancel();
+      st.notice = problem;
+      force();
+      return;
+    }
+    const item = ITEMS[itemId];
+    st.bag[itemId] -= 1;
+    st.targetItem = null;
+    st.notice = '';
+    st.phase = 'busy';
+    st.busy = true;
+    const text = applyMedicine(target, itemId);
+    audio.useItem();
+    force();
+    // "a Potion" and "a Full Restore", but "an Antidote" and "an Awakening".
+    const article = /^[aeiou]/i.test(item.name) ? 'an' : 'a';
+    await say(`You used ${article} ${item.name}. ${text}`, 950);
+    await enemyFreeHit();
+  };
+
+  /** Uses a Ball on a wild Pokémon. Trainers cannot be caught. */
   const useItem = async (itemId: ItemId): Promise<void> => {
     const st = b();
     if (st.busy || st.phase !== 'bag') return;
-    const item = ITEMS[itemId];
     if (st.bag[itemId] <= 0) return;
-    const me = st.party[st.activeIndex];
-
-    if (isBallItem(itemId)) {
-      if (st.setup.kind === 'trainer') {
-        audio.cancel();
-        st.notice = 'You cannot catch another trainer\'s Pokémon!';
-        force();
-        await pause(1100);
-        if (b().phase === 'bag') st.notice = '';
-        force();
-        return;
-      }
-      await throwOrb(itemId);
+    if (!isBallItem(itemId)) {
+      selectBagItem(itemId);
       return;
     }
-
-    if (itemId === 'potion' || itemId === 'superpotion') {
-      const amount = itemId === 'potion' ? 30 : 70;
-      if (me.hp <= 0) {
-        audio.cancel();
-        st.notice = `${speciesOf(me).name} has fainted. Wake it with a Revive or switch Pokémon.`;
-        force();
-        await pause(1200);
-        if (b().phase === 'bag') st.notice = '';
-        force();
-        return;
-      }
-      if (me.hp >= me.maxHp) {
-        audio.cancel();
-        st.notice = `${speciesOf(me).name} is already at full HP!`;
-        force();
-        await pause(1100);
-        if (b().phase === 'bag') st.notice = '';
-        force();
-        return;
-      }
-      st.phase = 'busy';
-      st.busy = true;
-      st.bag[itemId] -= 1;
-      const healed = Math.min(amount, me.maxHp - me.hp);
-      me.hp += healed;
-      audio.useItem();
-      await say(`You used a ${item.name}. ${speciesOf(me).name} recovered ${healed} HP!`, 950);
-      await enemyFreeHit();
-      return;
-    }
-
-    // Revive wakes the first fainted ally.
-    const fallen = st.party.findIndex((c) => c.hp <= 0);
-    if (fallen < 0) {
+    if (st.setup.kind === 'trainer') {
       audio.cancel();
-      st.notice = 'None of your Pokémon have fainted. Save the Revive for later!';
+      st.notice = 'You cannot catch another trainer\'s Pokémon!';
       force();
       await pause(1100);
       if (b().phase === 'bag') st.notice = '';
       force();
       return;
     }
-    st.phase = 'busy';
-    st.busy = true;
-    st.bag[itemId] -= 1;
-    const target = st.party[fallen];
-    target.hp = Math.max(1, Math.floor(target.maxHp / 2));
-    audio.useItem();
-    force();
-    await say(`You used a ${item.name}. ${speciesOf(target).name} woke up!`, 1000);
-    await enemyFreeHit();
+    await throwOrb(itemId);
   };
 
   const throwOrb = async (ballId: ItemId): Promise<void> => {
@@ -1224,7 +1628,8 @@ export function BattleView(props: Props) {
     st.runAttempts += 1;
     const me = st.party[st.activeIndex];
     const foe = st.opp[st.oppIndex];
-    const odds = clamp(0.55 + (st.runAttempts - 1) * 0.16 + (me.spd - foe.spd) * 0.01, 0.35, 0.95);
+    // Paralysis and Speed stages change the escape chance too, just as they change who moves first.
+    const odds = clamp(0.55 + (st.runAttempts - 1) * 0.16 + (effSpeed(me, st.playerStages) - effSpeed(foe, st.oppStages)) * 0.01, 0.35, 0.95);
     force();
     if (Math.random() < odds) {
       audio.confirm();
@@ -1244,7 +1649,7 @@ export function BattleView(props: Props) {
     return findUsableMoves(st.party[st.activeIndex]);
   };
 
-  const moveGrid = (dir: 'up' | 'down' | 'left' | 'right', key: 'menu' | 'moves' | 'party' | 'bag', cols: number, total: number) => {
+  const moveGrid = (dir: 'up' | 'down' | 'left' | 'right', key: 'menu' | 'moves' | 'party' | 'bag' | 'target' | 'learn', cols: number, total: number) => {
     if (total <= 0) return;
     let i = focusRef.current[key];
     if (dir === 'left') i = i % cols === 0 ? i : i - 1;
@@ -1276,14 +1681,25 @@ export function BattleView(props: Props) {
     const st = b();
     focusRef.current = { ...focusRef.current, bag: i };
     setFocus({ ...focusRef.current });
-    if (st.bagHover !== ITEM_ORDER[i]) {
-      st.bagHover = ITEM_ORDER[i];
+    const id = BATTLE_ITEMS[st.bagPage * BAG_PAGE_SIZE + i];
+    if (id && st.bagHover !== id) {
+      st.bagHover = id;
       force();
     }
   };
   const setTacticFocus = (i: number) => {
     if (focusRef.current.tactic === i) return;
     focusRef.current = { ...focusRef.current, tactic: i };
+    setFocus({ ...focusRef.current });
+  };
+  const setTargetFocus = (i: number) => {
+    if (focusRef.current.target === i) return;
+    focusRef.current = { ...focusRef.current, target: i };
+    setFocus({ ...focusRef.current });
+  };
+  const setLearnFocus = (i: number) => {
+    if (focusRef.current.learn === i) return;
+    focusRef.current = { ...focusRef.current, learn: i };
     setFocus({ ...focusRef.current });
   };
 
@@ -1307,13 +1723,19 @@ export function BattleView(props: Props) {
         if (target) void playerUseMove(target.index);
       }
     } else if (st.phase === 'bag') {
-      const itemId = ITEM_ORDER[clamp(f.bag, 0, ITEM_ORDER.length - 1)];
-      if (b().bag[itemId] > 0) void useItem(itemId);
+      const pageItems = BATTLE_ITEMS.slice(st.bagPage * BAG_PAGE_SIZE, st.bagPage * BAG_PAGE_SIZE + BAG_PAGE_SIZE);
+      const itemId = pageItems[clamp(f.bag, 0, pageItems.length - 1)];
+      if (itemId && b().bag[itemId] > 0) selectBagItem(itemId);
+    } else if (st.phase === 'target') {
+      if (st.targetItem) void useBattleItem(st.targetItem, clamp(f.target, 0, st.party.length - 1));
     } else if (st.phase === 'party') {
       void switchTo(clamp(f.party, 0, st.party.length - 1));
     } else if (st.phase === 'tactic') {
       const t = TACTICS[clamp(f.tactic, 0, TACTICS.length - 1)];
       if (t) void pickTactic(t.id);
+    } else if (st.phase === 'learn') {
+      // 0-3 forget that move; 4 is "Don't learn".
+      resolveLearn(f.learn < 4 ? f.learn : null);
     }
   };
 
@@ -1336,15 +1758,20 @@ export function BattleView(props: Props) {
       }
       return;
     }
+    // Q and E flip pages in the battle bag.
+    if ((k === 'q' || k === 'e') && st.phase === 'bag') {
+      e.preventDefault();
+      turnBagPage(k === 'q' ? -1 : 1);
+      return;
+    }
     if (!isUp && !isDown && !isLeft && !isRight && !isConfirm && !isCancel) return;
-    if (st.phase === 'menu' || st.phase === 'fight' || st.phase === 'party' || st.phase === 'tactic') {
+    const inGrid = st.phase === 'menu' || st.phase === 'fight' || st.phase === 'party' || st.phase === 'tactic' || st.phase === 'target' || st.phase === 'learn';
+    if (inGrid) {
       if (isCancel) {
-        if (st.phase !== 'menu') {
-          e.preventDefault();
-          backToMenu();
-        } else {
-          e.preventDefault();
-        }
+        e.preventDefault();
+        if (st.phase === 'target') closeTargetPicker();
+        // In the move-learning picker the player must forget a move or pick "Don't learn".
+        else if (st.phase !== 'menu' && st.phase !== 'learn') backToMenu();
         return;
       }
       e.preventDefault();
@@ -1377,12 +1804,21 @@ export function BattleView(props: Props) {
             setPartyFocus(ni);
             audio.ui();
           }
+        } else if (st.phase === 'target') {
+          const before = focusRef.current.target;
+          moveGrid(dir, 'target', 2, st.party.length);
+          if (focusRef.current.target !== before) audio.ui();
+        } else if (st.phase === 'learn') {
+          const before = focusRef.current.learn;
+          moveGrid(dir, 'learn', 2, 5);
+          if (focusRef.current.learn !== before) audio.ui();
         }
         return;
       }
       if (isConfirm) {
         e.preventDefault();
-        audio.ui();
+        // The target and move-learning pickers play their own confirm sounds.
+        if (st.phase !== 'target' && st.phase !== 'learn') audio.ui();
         confirmAction();
       }
       return;
@@ -1392,19 +1828,22 @@ export function BattleView(props: Props) {
       const dir = isUp ? 'up' : isDown ? 'down' : isLeft ? 'left' : isRight ? 'right' : null;
       if (dir) {
         // The bag is a two-column grid: left/right move one item, up/down move one row.
+        const pageItems = BATTLE_ITEMS.slice(st.bagPage * BAG_PAGE_SIZE, st.bagPage * BAG_PAGE_SIZE + BAG_PAGE_SIZE);
         const before = focusRef.current.bag;
-        moveGrid(dir, 'bag', 2, ITEM_ORDER.length);
+        moveGrid(dir, 'bag', 2, pageItems.length);
         if (focusRef.current.bag !== before) {
-          st.bagHover = ITEM_ORDER[focusRef.current.bag];
+          const id = pageItems[focusRef.current.bag];
+          if (id) st.bagHover = id;
           audio.ui();
           force();
         }
         return;
       }
       if (isConfirm) {
-        const itemId = ITEM_ORDER[clamp(focusRef.current.bag, 0, ITEM_ORDER.length - 1)];
-        audio.ui();
-        if (b().bag[itemId] > 0) void useItem(itemId);
+        const pageItems = BATTLE_ITEMS.slice(st.bagPage * BAG_PAGE_SIZE, st.bagPage * BAG_PAGE_SIZE + BAG_PAGE_SIZE);
+        const itemId = pageItems[clamp(focusRef.current.bag, 0, pageItems.length - 1)];
+        if (itemId && b().bag[itemId] > 0) selectBagItem(itemId);
+        else audio.cancel();
       } else if (isCancel) {
         audio.cancel();
         toMenu();
@@ -1433,10 +1872,13 @@ export function BattleView(props: Props) {
         await say(`A wild ${speciesOf(foeLead).name} appeared!`, 900);
       }
       await say(`Go! ${speciesOf(st.party[st.activeIndex]).name}!`, 650);
+      // Intimidate and other entry abilities trigger as soon as both leads are on the field.
+      await applyEntryAbility(st.party[st.activeIndex], 'player');
+      await applyEntryAbility(foeLead, 'foe');
       st.busy = false;
       st.message = `What will ${speciesOf(st.party[st.activeIndex]).name} do?`;
       st.phase = 'menu';
-      focusRef.current = { menu: 0, moves: 0, bag: 0, party: 0, tactic: 0 };
+      focusRef.current = { menu: 0, moves: 0, bag: 0, party: 0, tactic: 0, target: 0, learn: 0 };
       setFocus({ ...focusRef.current });
       force();
     };
@@ -1626,8 +2068,28 @@ export function BattleView(props: Props) {
   const curTactic = TACTICS[clamp(focus.tactic, 0, TACTICS.length - 1)];
   const bond = bondOf(me);
   const hangReady = bondCanHangOn(bond) && !st.hangOnUsed;
-  // Chips show only what is still active: Horn aim lasts the battle, the shield has turns, momentum lasts until the switch.
-  const tacticUsedLabel = st.tacticUsed === 'horn' ? 'HORN AIM' : st.switchMomentum ? 'MOMENTUM' : null;
+  // Chips show only what is still active: long tactics last the battle, the shield has turns, momentum lasts until the switch.
+  const tacticUsedLabel =
+    st.tacticUsed === 'horn' ? 'HORN AIM'
+      : st.tacticUsed === 'charge' ? 'OVERCHARGE'
+        : st.tacticUsed === 'aura' ? 'AURA'
+          : st.tacticGuard ? 'NEVER GIVE UP'
+            : st.tacticUsed === 'switch' && st.switchMomentum ? 'MOMENTUM'
+              : null;
+  const allyAbilityId = abilityOfSpecies(mySpecies.id);
+  const foeAbilityId = abilityOfSpecies(foeSpecies.id);
+  // Battle bag: one page holds six items (the 2 x 3 grid). Held items are given from the Pause menu.
+  const bagPage = clamp(st.bagPage, 0, BAG_PAGES - 1);
+  const bagPageItems = BATTLE_ITEMS.slice(bagPage * BAG_PAGE_SIZE, bagPage * BAG_PAGE_SIZE + BAG_PAGE_SIZE);
+  // Catch chance preview for the hovered Ball during a wild battle.
+  const catchPct =
+    isBallItem(bagItem.id) && st.setup.kind === 'wild'
+      ? Math.round(catchChance(foeSpecies.catchRate, foe.hp, foe.maxHp, foe.status, bagItem.id) * 100)
+      : null;
+  // Move-learning picker: the Pokémon and the new move it wants to learn.
+  const learnMon = st.learn ? st.party.find((c) => c.uid === st.learn!.uid) ?? null : null;
+  const learnNewMove = st.learn ? MOVES[st.learn.moveId] ?? null : null;
+  const targetItem = st.targetItem ? ITEMS[st.targetItem] : null;
 
   const statusBadge = (c: Creature) =>
     c.status ? (
@@ -1636,9 +2098,15 @@ export function BattleView(props: Props) {
       </span>
     ) : null;
 
-  // Chips for the accuracy and evasion stages while they are not zero, e.g. ACC-1 or EVA+2.
+  // Chips for every stat stage that is not zero, e.g. ATK+1, DEF-1, SPD+2, ACC-2 or EVA+1.
   const stageBadges = (stages: Stages) =>
-    ([['ACC', 'accuracy', stages.acc], ['EVA', 'evasion', stages.eva]] as const).map(([tag, name, value]) =>
+    ([
+      ['ATK', 'attack', stages.atk],
+      ['DEF', 'defense', stages.def],
+      ['SPD', 'speed', stages.spd],
+      ['ACC', 'accuracy', stages.acc],
+      ['EVA', 'evasion', stages.eva],
+    ] as const).map(([tag, name, value]) =>
       value === 0 ? null : (
         <span
           key={tag}
@@ -1655,7 +2123,7 @@ export function BattleView(props: Props) {
   const menuLabels = ['FIGHT', 'BAG', 'POKéMON', 'RUN'];
   const options = props.options;
   const splitOn = options.physicalSpecialSplit;
-  const showStatus = Boolean(tacticUsedLabel || st.counterTurnsLeft > 0 || st.switchMomentum || hangReady || me.hp <= 0);
+  const showStatus = Boolean(tacticUsedLabel || st.counterTurnsLeft > 0 || st.switchMomentum || hangReady || me.hp <= 0 || me.heldItem || allyAbilityId || st.charging.player);
 
   return (
     <div className="battle-view" aria-label="Battle screen">
@@ -1691,9 +2159,12 @@ export function BattleView(props: Props) {
           {showStatus && (
             <div className="battle-status" aria-label="Active battle effects">
               {hangReady && <span className="bond-chip is-clutch" title="Partner bond">♥ BOND HANG ON</span>}
+              {allyAbilityId && <span className="status-chip is-ability" title={ABILITIES[allyAbilityId].description}>{ABILITIES[allyAbilityId].name.toUpperCase()}</span>}
+              {me.heldItem && <span className="status-chip is-held" title={ITEMS[me.heldItem].description}>{ITEMS[me.heldItem].name.toUpperCase()}</span>}
               {tacticUsedLabel && <span className="status-chip is-tactic">{tacticUsedLabel}</span>}
               {st.counterTurnsLeft > 0 && <span className="status-chip is-tactic">SHIELD {st.counterTurnsLeft}</span>}
               {st.switchMomentum && <span className="status-chip is-tactic">SWITCH +1</span>}
+              {st.charging.player && <span className="status-chip is-tactic">{MOVES[st.charging.player]?.name.toUpperCase() ?? 'CHARGING'}</span>}
               {me.hp <= 0 && <span className="status-chip">FAINTED</span>}
             </div>
           )}
@@ -1728,7 +2199,7 @@ export function BattleView(props: Props) {
         </div>
 
         {/* Bottom text box */}
-        {st.phase !== 'party' && (
+        {st.phase !== 'party' && st.phase !== 'target' && st.phase !== 'learn' && (
           <div className={`battle-box ${st.phase === 'menu' || st.phase === 'fight' || st.phase === 'bag' || st.phase === 'tactic' ? 'with-menu' : ''}`}>
             {st.phase === 'menu' && (
               <>
@@ -1810,7 +2281,7 @@ export function BattleView(props: Props) {
                     <span className="info-stat">PWR {curMove.power > 0 ? curMove.power : '—'}</span>
                     <span className="info-stat">
                       ACC{' '}
-                      {curMove.effect?.target === 'self' || curMove.alwaysHit
+                      {curMove.effect?.target === 'self' || curMove.alwaysHit || (st.tacticUsed === 'charge' && curMove.type === 'Electric')
                         ? '—'
                         : Math.round(moveHitChance(curMove.accuracy, st.playerStages.acc, st.oppStages.eva))}
                     </span>
@@ -1825,6 +2296,7 @@ export function BattleView(props: Props) {
                       <span className="type-chip" style={{ background: elementColor(foeSpecies.secondary) }}>{foeSpecies.secondary}</span>
                     )}
                     <span className={`bond-chip ${hangReady ? 'is-clutch' : ''}`} title="Partner bond">♥ Bond {bond}</span>
+                    {foeAbilityId && <span className="ability-chip" title={ABILITIES[foeAbilityId].description}>{ABILITIES[foeAbilityId].name}</span>}
                   </div>
                   <p className="info-desc">{curMove.description}</p>
                   <div className="info-hint">Z / Enter: choose · X / Esc: back · T: Tactic</div>
@@ -1834,32 +2306,41 @@ export function BattleView(props: Props) {
 
             {st.phase === 'bag' && (
               <>
-                <div className="bag-list" role="group" aria-label="Bag">
-                  {ITEM_ORDER.map((id, i) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`battle-btn bag-btn ${focus.bag === i ? 'is-focus' : ''} ${st.bag[id] <= 0 ? 'is-empty' : ''}`}
-                      onMouseEnter={() => setBagFocus(i)}
-                      onClick={() => {
-                        if (st.bag[id] > 0) {
+                <div className="bag-pane">
+                  <div className="bag-list" role="group" aria-label="Bag">
+                    {bagPageItems.map((id, i) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`battle-btn bag-btn ${focus.bag === i ? 'is-focus' : ''} ${st.bag[id] <= 0 ? 'is-empty' : ''}`}
+                        onMouseEnter={() => setBagFocus(i)}
+                        onClick={() => {
                           setBagFocus(i);
-                          audio.ui();
-                          void useItem(id);
-                        }
-                      }}
-                    >
-                      <span>{ITEMS[id].name}</span>
-                      <b>×{st.bag[id]}</b>
-                    </button>
-                  ))}
+                          if (st.bag[id] > 0) selectBagItem(id);
+                          else audio.cancel();
+                        }}
+                      >
+                        <span>{ITEMS[id].name}</span>
+                        <b>×{st.bag[id]}</b>
+                      </button>
+                    ))}
+                  </div>
+                  {BAG_PAGES > 1 && (
+                    <div className="bag-pager">
+                      <button type="button" className="mini-btn" disabled={bagPage <= 0} onClick={() => turnBagPage(-1)} aria-label="Previous bag page">◀ Q</button>
+                      <span>Page {bagPage + 1}/{BAG_PAGES}</span>
+                      <button type="button" className="mini-btn" disabled={bagPage >= BAG_PAGES - 1} onClick={() => turnBagPage(1)} aria-label="Next bag page">E ▶</button>
+                    </div>
+                  )}
                 </div>
                 <div className="battle-info">
                   <div className="info-row">
                     <span className="info-bag-title">{bagItem.name}</span>
+                    {catchPct !== null && <span className="info-stat info-catch">CATCH {catchPct}%</span>}
+                    {isBallItem(bagItem.id) && st.setup.kind === 'trainer' && <span className="info-stat info-locked">NO CATCH</span>}
                   </div>
                   <p className="info-desc">{st.notice || bagItem.description}</p>
-                  <div className="info-hint">Enter: use · X / Esc: back</div>
+                  <div className="info-hint">Enter: use · Q / E: page · X / Esc: back</div>
                 </div>
               </>
             )}
@@ -1955,6 +2436,101 @@ export function BattleView(props: Props) {
               Arrows / WASD: move · Z / Enter: choose{!st.forcedSwitch ? ' · X / Esc: back' : ''}
               {st.switchMomentum ? ' · Fast-Switch Momentum ready: free switch + Speed!' : ''}
             </div>
+          </div>
+        )}
+
+        {/* Target picker: choose who gets a Potion, a cure or a Revive from the battle bag */}
+        {st.phase === 'target' && st.targetItem && targetItem && (
+          <div className="battle-party-panel target-panel" role="group" aria-label="Choose a Pokémon">
+            <div className="party-panel-head">
+              <span>{st.notice || `${/^[aeiou]/i.test(targetItem.name) ? 'an' : 'a'} ${targetItem.name} on which Pokémon?`}</span>
+              <button type="button" className="mini-btn" onClick={closeTargetPicker}>Back (X)</button>
+            </div>
+            <div className="party-panel-grid">
+              {st.party.map((c, i) => {
+                const sp = speciesOf(c);
+                const pct = clamp((c.hp / Math.max(1, c.maxHp)) * 100, 0, 100);
+                const problem = medicineCheck(c, st.targetItem as ItemId);
+                return (
+                  <button
+                    key={c.uid}
+                    type="button"
+                    className={`party-card target-card ${focus.target === i ? 'is-focus' : ''} ${c.hp <= 0 ? 'is-fainted' : ''} ${problem ? 'is-unavailable' : ''}`}
+                    title={problem ?? `Use ${targetItem.name} on ${sp.name}`}
+                    onMouseEnter={() => setTargetFocus(i)}
+                    onClick={() => void useBattleItem(st.targetItem as ItemId, i)}
+                  >
+                    <PixelSprite speciesId={c.speciesId} size={42} />
+                    <span className="party-card-body">
+                      <span className="party-card-top">
+                        <b>{sp.name}</b>
+                        <em>Lv.{c.level}</em>
+                      </span>
+                      <span className="party-card-mid">
+                        {c.hp > 0 && statusBadge(c)}
+                        {c.heldItem && <span className="held-chip">{ITEMS[c.heldItem].name}</span>}
+                      </span>
+                      {problem && <span className="target-note">{problem}</span>}
+                      <span className="hp-track small">
+                        <span className={`hp-fill ${hpClass(pct)}`} style={{ width: `${pct}%` }} />
+                      </span>
+                      <span className="party-card-hp">{c.hp} / {c.maxHp} HP</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="party-panel-hint">Arrows / WASD: move · Z / Enter: use · X / Esc: back</div>
+          </div>
+        )}
+
+        {/* Move-learning picker: choose a move to forget, or skip the new move */}
+        {st.phase === 'learn' && st.learn && learnMon && learnNewMove && (
+          <div className="battle-party-panel learn-panel" role="group" aria-label="Learn a move">
+            <div className="party-panel-head">
+              <span>{speciesOf(learnMon).name} wants to learn {learnNewMove.name}! Choose a move to forget.</span>
+            </div>
+            <div className="party-panel-grid">
+              {learnMon.moves.map((inst, i) => {
+                const mv = MOVES[inst.id];
+                return (
+                  <button
+                    key={inst.id}
+                    type="button"
+                    className={`party-card learn-card ${focus.learn === i ? 'is-focus' : ''}`}
+                    onMouseEnter={() => setLearnFocus(i)}
+                    onClick={() => resolveLearn(i)}
+                  >
+                    <span className="party-card-body">
+                      <span className="party-card-top">
+                        <b>{mv.name}</b>
+                        <em>PP {inst.pp}/{inst.maxPp}</em>
+                      </span>
+                      <span className="party-card-mid">
+                        <span className="type-chip" style={{ background: elementColor(mv.type) }}>{mv.type}</span>
+                        <span className="mon-stat">PWR {mv.power > 0 ? mv.power : '—'}</span>
+                        <span className="mon-stat">ACC {mv.accuracy}</span>
+                      </span>
+                      <span className="party-card-note">{mv.description}</span>
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`party-card learn-card learn-skip ${focus.learn === 4 ? 'is-focus' : ''}`}
+                onMouseEnter={() => setLearnFocus(4)}
+                onClick={() => resolveLearn(null)}
+              >
+                <span className="party-card-body">
+                  <span className="party-card-top">
+                    <b>Don't learn {learnNewMove.name}</b>
+                  </span>
+                  <span className="party-card-note">Keep the four moves {speciesOf(learnMon).name} knows now. {learnNewMove.name}: {learnNewMove.description}</span>
+                </span>
+              </button>
+            </div>
+            <div className="party-panel-hint">Arrows / WASD: move · Z / Enter: choose · Pick a move to forget or skip</div>
           </div>
         )}
       </div>

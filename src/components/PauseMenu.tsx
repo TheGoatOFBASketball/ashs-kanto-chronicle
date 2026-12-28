@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, SPECIES_LIST, elementColor } from '../game/data';
-import { STATUS_NAME, STATUS_TAG, bondOf, bondTier, expToNext, isBallItem, speciesOf } from '../game/logic';
+import { ABILITIES, COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, MOVES, SPECIES_LIST, abilityOfSpecies, elementColor } from '../game/data';
+import { STATUS_NAME, STATUS_TAG, bondOf, bondTier, expToNext, heldGiftCheck, isBallItem, medicineCheck, relearnableMoves, speciesOf } from '../game/logic';
 import { DEFAULT_OPTIONS, type GameOptions, type GameRun, type ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 import { artUrl, badgeUrl, itemKey } from '../game/gameArt';
@@ -14,11 +14,14 @@ interface Props {
   onClose: () => void;
   onSave: () => void;
   onExit: () => void;
-  onUseItem: (id: ItemId) => string;
+  onUseItem: (id: ItemId, uid?: string) => string;
   onSetLead: (index: number) => string;
   onEquip: (cap: string, jacket: string) => void;
   onReplayGym: (gymId: string) => void;
   onWithdraw: (uid: string) => string;
+  onSwapBox: (partyUid: string, boxUid: string) => string;
+  onRememberMove: (uid: string, moveId: string, forgetIndex: number | null) => string;
+  onTakeItem: (uid: string) => string;
   onToggleOption: (key: keyof GameOptions, value: boolean) => void;
 }
 
@@ -38,6 +41,7 @@ const OPTION_DEFS: Array<{ key: keyof GameOptions; name: string; description: st
   { key: 'expShare', name: 'Party Exp. Share', description: 'All healthy party Pokémon gain EXP each time a foe is defeated. Off: only Pokémon that battled gain EXP.' },
   { key: 'physicalSpecialSplit', name: 'Gen 4+ move split', description: 'Special moves use Sp. Atk and Sp. Def. Off: every move uses Attack and Defense, like a simple classic rule set.' },
   { key: 'fairyMatchups', name: 'Fairy matchups', description: 'Fairy moves use the modern type chart: strong against Dragon and Fighting, resisted by Fire and Poison.' },
+  { key: 'fastBattles', name: 'Fast battles', description: 'Battle messages and pauses run twice as fast. Catching and evolution scenes keep their normal speed.' },
 ];
 
 const hpClass = (pct: number) => (pct > 50 ? 'hp-green' : pct > 20 ? 'hp-yellow' : 'hp-red');
@@ -52,9 +56,15 @@ function formatTime(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw, onToggleOption }: Props) {
+export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw, onSwapBox, onRememberMove, onTakeItem, onToggleOption }: Props) {
   const [tab, setTab] = useState<Tab>('party');
   const [notice, setNotice] = useState('');
+  // Bag picker: choose the party Pokémon for a medicine or a held item.
+  const [picker, setPicker] = useState<{ id: ItemId; mode: 'use' | 'give' } | null>(null);
+  // PC Box swap: uid of the boxed Pokémon that comes to the party, or null.
+  const [swapUid, setSwapUid] = useState<string | null>(null);
+  // Move Reminder: uid of the Pokémon and the move it wants to remember, or null when closed.
+  const [reminder, setReminder] = useState<{ uid: string; moveId: string | null } | null>(null);
   const options: GameOptions = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   const [dexSel, setDexSel] = useState<string>(run.party[0]?.speciesId ?? 'pikachu');
   const selectedSpecies = SPECIES_LIST.find((s) => s.id === dexSel) ?? SPECIES_LIST[0];
@@ -67,13 +77,10 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
   const switchTab = (t: Tab) => {
     audio.ui();
     setNotice('');
+    setPicker(null);
+    setSwapUid(null);
+    setReminder(null);
     setTab(t);
-  };
-
-  const useItem = (id: ItemId) => {
-    audio.ui();
-    const msg = onUseItem(id);
-    setNotice(msg);
   };
 
   const setLead = (i: number) => {
@@ -161,6 +168,14 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         <div className="menu-mon-tags">
                           <span className="type-chip" style={{ background: elementColor(sp.element) }}>{sp.element}</span>
                           {sp.secondary && <span className="type-chip" style={{ background: elementColor(sp.secondary) }}>{sp.secondary}</span>}
+                          {abilityOfSpecies(c.speciesId) && (
+                            <span className="ability-chip" title={ABILITIES[abilityOfSpecies(c.speciesId)!].description}>
+                              {ABILITIES[abilityOfSpecies(c.speciesId)!].name}
+                            </span>
+                          )}
+                          {c.heldItem && (
+                            <span className="held-chip" title={ITEMS[c.heldItem].description}>Holds {ITEMS[c.heldItem].name}</span>
+                          )}
                           <span className={`bond-chip ${bondOf(c) >= 80 ? 'is-clutch' : ''}`} title={tier.perks.join(' · ')}>♥ Bond {bondOf(c)} · {tier.label}</span>
                           <span className="mon-stat">ATK {c.atk}</span>
                           <span className="mon-stat">DEF {c.def}</span>
@@ -188,6 +203,23 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         {i > 0 && alive && (
                           <button type="button" className="mini-btn" onClick={() => setLead(i)}>Make lead</button>
                         )}
+                        {c.heldItem && (
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            title="Take the held item back into your bag"
+                            onClick={() => { audio.ui(); setNotice(onTakeItem(c.uid)); }}
+                          >
+                            Take {ITEMS[c.heldItem].name}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => { audio.ui(); setNotice(''); setReminder({ uid: c.uid, moveId: null }); }}
+                        >
+                          Move Reminder
+                        </button>
                       </div>
                     </div>
                   );
@@ -209,24 +241,60 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                   <h4>PC Box</h4>
                   {run.box.length === 0 ? (
                     <p className="muted">Pokémon you catch with a full party stay here. They are safe and resting.</p>
+                  ) : swapUid ? (
+                    <div className="swap-pick">
+                      <p className="muted">
+                        Choose a party Pokémon to send to the Box in place of{' '}
+                        <b>{speciesOf(run.box.find((c) => c.uid === swapUid) ?? run.box[0]).name}</b>:
+                      </p>
+                      <div className="reserve-list">
+                        {run.party.map((c) => (
+                          <button
+                            key={c.uid}
+                            type="button"
+                            className="reserve-chip is-action"
+                            onClick={() => {
+                              const msg = onSwapBox(c.uid, swapUid);
+                              const ok = msg.includes('joined your party');
+                              if (ok) audio.ui();
+                              else audio.cancel();
+                              setNotice(msg);
+                              if (ok) setSwapUid(null);
+                            }}
+                          >
+                            <b>{speciesOf(c).name}</b> Lv.{c.level} <em>→ Box</em>
+                          </button>
+                        ))}
+                      </div>
+                      <button type="button" className="mini-btn" onClick={() => { audio.cancel(); setSwapUid(null); }}>Cancel swap</button>
+                    </div>
                   ) : (
                     <div className="reserve-list">
                       {run.box.map((c) => (
-                        <button
-                          key={c.uid}
-                          type="button"
-                          className="reserve-chip is-action"
-                          disabled={run.party.length >= 6}
-                          title={run.party.length >= 6 ? 'Your party is full.' : 'Send to party'}
-                          onClick={() => { audio.ui(); setNotice(onWithdraw(c.uid)); }}
-                        >
-                          <b>{speciesOf(c).name}</b> Lv.{c.level} <em>→ Party</em>
-                        </button>
+                        <div key={c.uid} className="reserve-row">
+                          <button
+                            type="button"
+                            className="reserve-chip is-action"
+                            disabled={run.party.length >= 6}
+                            title={run.party.length >= 6 ? 'Your party is full. Use Swap to trade places.' : 'Send to party'}
+                            onClick={() => { audio.ui(); setNotice(onWithdraw(c.uid)); }}
+                          >
+                            <b>{speciesOf(c).name}</b> Lv.{c.level} <em>→ Party</em>
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-btn reserve-swap"
+                            title="Swap with a party Pokémon"
+                            onClick={() => { audio.ui(); setNotice(''); setSwapUid(c.uid); }}
+                          >
+                            Swap
+                          </button>
+                        </div>
                       ))}
                     </div>
                   )}
-                  {run.box.length > 0 && run.party.length >= 6 && (
-                    <p className="muted">Your party has 6 Pokémon. Boxed Pokémon wait here until a slot opens.</p>
+                  {run.box.length > 0 && !swapUid && run.party.length >= 6 && (
+                    <p className="muted">Your party has 6 Pokémon. Use Swap to trade one for a boxed Pokémon.</p>
                   )}
                 </div>
                 <div className="side-card">
@@ -252,23 +320,72 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                       <button
                         type="button"
                         className="mini-btn"
-                        disabled={run.bag[id] <= 0}
-                        onClick={() => useItem(id)}
+                        disabled={run.bag[id] <= 0 || isBallItem(id)}
+                        onClick={() => {
+                          setNotice('');
+                          if (item.held) {
+                            audio.ui();
+                            setPicker({ id, mode: 'give' });
+                          } else {
+                            audio.ui();
+                            setPicker({ id, mode: 'use' });
+                          }
+                        }}
                       >
-                        {isBallItem(id) ? 'Battle only' : 'Use'}
+                        {isBallItem(id) ? 'Battle only' : item.held ? 'Give' : 'Use'}
                       </button>
                     </div>
                   );
                 })}
               </div>
               <div className="menu-bag-side">
+                {picker && (() => {
+                  const pItem = ITEMS[picker.id];
+                  return (
+                    <div className="side-card picker-card">
+                      <h4>{picker.mode === 'give' ? `Give ${pItem.name} to...` : `Use ${pItem.name} on...`}</h4>
+                      <div className="picker-list">
+                        {run.party.map((c) => {
+                          const problem = picker.mode === 'give' ? heldGiftCheck(c, picker.id) : medicineCheck(c, picker.id);
+                          const sp = speciesOf(c);
+                          return (
+                            <button
+                              key={c.uid}
+                              type="button"
+                              className={`picker-btn ${problem ? 'is-unavailable' : ''}`}
+                              title={problem ?? ''}
+                              onClick={() => {
+                                if (problem) {
+                                  audio.cancel();
+                                  setNotice(problem);
+                                  return;
+                                }
+                                audio.ui();
+                                setNotice(onUseItem(picker.id, c.uid));
+                                setPicker(null);
+                              }}
+                            >
+                              <b>{sp.name}</b>
+                              <span>
+                                {c.hp}/{c.maxHp} HP{c.status ? ` · ${STATUS_NAME[c.status]}` : ''}
+                                {c.heldItem ? ` · holds ${ITEMS[c.heldItem].name}` : ''}
+                              </span>
+                              {problem && <small>{problem}</small>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button type="button" className="mini-btn" onClick={() => { audio.cancel(); setPicker(null); }}>Cancel</button>
+                    </div>
+                  );
+                })()}
                 <div className="side-card purse-card">
                   <span className="coin-dot rom" aria-hidden="true"><img src={artUrl('items/coin')} alt="" /></span>
                   <div><em>COIN PURSE</em><b>{run.coins.toLocaleString('en-US')}</b></div>
                 </div>
                 <div className="side-card">
                   <h4>Using items here</h4>
-                  <p>Potions heal the most tired Pokémon. A Revive wakes the first fainted Pokémon. Balls work only in wild battles, and a Great Ball or Ultra Ball catches wild Pokémon more often than a Poké Ball.</p>
+                  <p>Pick a Pokémon for a Potion, a cure or a Revive. Give a Berry or a booster to one Pokémon to hold: it works once in battle. Balls work only in wild battles, where a Great Ball or Ultra Ball catches more often than a Poké Ball.</p>
                 </div>
                 <div className="side-card">
                   <h4>Poké Marts</h4>
@@ -462,6 +579,11 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                           <span className="dex-status">{caught.has(selectedSpecies.id) ? 'CAUGHT' : 'SEEN ONLY'}</span>
                         </div>
                         <p className="dex-measure">Height {selectedSpecies.height} · Weight {selectedSpecies.weight}</p>
+                        {abilityOfSpecies(selectedSpecies.id) && (
+                          <p className="dex-ability">
+                            Ability: <b>{ABILITIES[abilityOfSpecies(selectedSpecies.id)!].name}</b> — {ABILITIES[abilityOfSpecies(selectedSpecies.id)!].description}
+                          </p>
+                        )}
                       </>
                     ) : (
                       <p className="dex-measure">Not seen yet. Explore Kanto to find this Pokémon.</p>
@@ -522,10 +644,97 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                   <h4>Move split and Fairy</h4>
                   <p>With the move split on, special moves use Sp. Atk and Sp. Def. The battle screen shows PHYSICAL or SPECIAL on each move and prints Sp. Atk and Sp. Def on this Party tab.</p>
                 </div>
+                <div className="side-card">
+                  <h4>Fast battles</h4>
+                  <p>When on, battle messages and pauses run twice as fast. Ball throws, catching and evolution scenes keep their normal speed so they stay in step with the battle animation.</p>
+                </div>
               </div>
             </div>
           )}
         </div>
+
+        {reminder && (() => {
+          const mon = run.party.find((c) => c.uid === reminder.uid);
+          if (!mon) return null;
+          const sp = speciesOf(mon);
+          const known = new Set(mon.moves.map((m) => m.id));
+          const options = relearnableMoves(mon).filter((id) => !known.has(id));
+          const chosen = reminder.moveId ? MOVES[reminder.moveId] : null;
+          const pick = (moveId: string) => {
+            audio.ui();
+            if (mon.moves.length < 4) {
+              const msg = onRememberMove(mon.uid, moveId, null);
+              setNotice(msg);
+              if (msg.includes('remembered')) setReminder(null);
+              return;
+            }
+            setReminder({ uid: mon.uid, moveId });
+          };
+          const forget = (index: number) => {
+            if (!reminder.moveId) return;
+            const msg = onRememberMove(mon.uid, reminder.moveId, index);
+            setNotice(msg);
+            if (msg.includes('remembered')) setReminder(null);
+            else audio.cancel();
+          };
+          return (
+            <div className="reminder-layer" role="dialog" aria-label="Move Reminder">
+              <div className="reminder-panel">
+                <div className="reminder-head">
+                  <b>MOVE REMINDER</b>
+                  <button type="button" className="mini-btn" onClick={() => { audio.cancel(); setReminder(null); }}>Close (X)</button>
+                </div>
+                <p className="reminder-sub">
+                  {chosen
+                    ? `${sp.name} wants to remember ${chosen.name}. Choose one of its moves to forget.`
+                    : options.length > 0
+                      ? `Choose a move for ${sp.name} to remember. It can recall any move from its own learnset up to Lv.${mon.level}.`
+                      : `${sp.name} has no other moves to remember at Lv.${mon.level}.`}
+                </p>
+                {notice && <div className="pause-notice" role="status">{notice}</div>}
+                {chosen ? (
+                  <div className="reminder-grid">
+                    {mon.moves.map((m, i) => {
+                      const mv = MOVES[m.id];
+                      return (
+                        <button key={m.id} type="button" className="reminder-move" onClick={() => forget(i)}>
+                          <span className="reminder-move-top"><b>{mv.name}</b><em>PP {m.pp}/{m.maxPp}</em></span>
+                          <span className="reminder-move-mid">
+                            <span className="type-chip" style={{ background: elementColor(mv.type) }}>{mv.type}</span>
+                            <span className="mon-stat">PWR {mv.power > 0 ? mv.power : '—'}</span>
+                            <span className="mon-stat">ACC {mv.accuracy}</span>
+                          </span>
+                          <small>{mv.description}</small>
+                        </button>
+                      );
+                    })}
+                    <button type="button" className="reminder-move reminder-back" onClick={() => { audio.cancel(); setReminder({ uid: mon.uid, moveId: null }); }}>
+                      <b>← Back</b>
+                      <small>Keep the four moves {sp.name} knows now.</small>
+                    </button>
+                  </div>
+                ) : options.length > 0 ? (
+                  <div className="reminder-grid">
+                    {options.map((moveId) => {
+                      const mv = MOVES[moveId];
+                      return (
+                        <button key={moveId} type="button" className="reminder-move" onClick={() => pick(moveId)}>
+                          <span className="reminder-move-top"><b>{mv.name}</b><em>PP {mv.pp}</em></span>
+                          <span className="reminder-move-mid">
+                            <span className="type-chip" style={{ background: elementColor(mv.type) }}>{mv.type}</span>
+                            <span className="mon-stat">PWR {mv.power > 0 ? mv.power : '—'}</span>
+                            <span className="mon-stat">ACC {mv.accuracy}</span>
+                          </span>
+                          <small>{mv.description}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="pause-foot">
           <span><kbd>X</kbd> / <kbd>Esc</kbd> close menu</span>

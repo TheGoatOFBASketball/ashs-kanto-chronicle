@@ -734,7 +734,7 @@ canvas { image-rendering: pixelated; }
 .bond-chip { font-family: var(--pixel-font); font-weight: 400; font-size: clamp(6px, .9cqw, 10px); color: #7a1f3d; background: #ffd6e2; border: .14cqw solid #d97a97; border-radius: 999px; padding: .2cqw .55cqw; white-space: nowrap; }
 .bond-chip.is-clutch { color: #5b2c00; background: #ffe27a; border-color: #d99a1e; box-shadow: 0 0 0 .16cqw rgba(255, 209, 102, .35); }
 .status-chip.is-tactic { color: #402a00; background: #ffd166; }
-.tactic-list { display: grid; grid-template-rows: repeat(3, 1fr); gap: .38cqw; }
+.tactic-list { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: .32cqw .5cqw; min-height: 0; overflow-y: auto; }
 .tactic-btn { display: flex; flex-direction: column; justify-content: center; gap: .12cqw; align-items: flex-start; padding: .3cqw .8cqw; }
 .tactic-name { font-size: clamp(10px, 1.7cqw, 19px); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .tactic-tag { font-size: clamp(7px, 1.12cqw, 12px); font-weight: 600; color: #5b507c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -974,4 +974,60 @@ canvas { image-rendering: pixelated; }
 .option-switch b { font-weight: 400; }
 @media (max-width: 720px) {
   .menu-options { grid-template-columns: 1fr; }
+}
+
+/* ---------- Battle bag pages, target picker, move learning, held items and abilities ---------- */
+.tactic-btn { padding: .2cqw .65cqw; gap: .08cqw; min-width: 0; }
+.tactic-name { font-size: clamp(8px, 1.08cqw, 12px); }
+.tactic-tag { font-size: clamp(6px, .84cqw, 10px); }
+.bag-pane { display: flex; flex-direction: column; gap: .38cqw; min-width: 0; }
+.bag-pager { display: flex; align-items: center; justify-content: center; gap: .6cqw; font-family: var(--pixel-font); font-size: clamp(7px, 1cqw, 11px); color: #4a4470; }
+.bag-pager .mini-btn { padding: .15cqw .55cqw; }
+.info-catch { color: #1c6f4a; }
+.status-chip.is-ability { color: #10233f; background: #9fd3ff; }
+.status-chip.is-held { color: #40220a; background: #ffc98a; }
+.ability-chip { font-family: var(--pixel-font); font-weight: 400; font-size: clamp(6px, .9cqw, 10px); color: #16304f; background: #a9d8ff; border: .14cqw solid #5f93c4; border-radius: 999px; padding: .2cqw .55cqw; white-space: nowrap; }
+.held-chip { font-family: var(--pixel-font); font-weight: 400; font-size: clamp(6px, .9cqw, 10px); color: #4a2606; background: #ffd9a8; border: .14cqw solid #cf8f4a; border-radius: 999px; padding: .2cqw .55cqw; white-space: nowrap; }
+.party-card.is-unavailable { opacity: .64; }
+.party-card.is-unavailable.is-focus { border-color: #b9752a; background: #fbefd6; }
+.target-note { display: block; font-size: clamp(8px, 1.05cqw, 12px); line-height: 1.2; color: #8a3a2a; }
+.party-card-note { font-size: clamp(8px, 1.05cqw, 12px); line-height: 1.22; color: #5a5378; }
+.learn-card, .target-card { align-items: flex-start; }
+.learn-skip { border-style: dashed; }
+
+/* ---------- Trainer Menu: bag picker, PC Box swap and Move Reminder ---------- */
+.pause-panel { position: relative; }
+.reserve-row { display: flex; align-items: center; gap: .3cqw; flex-wrap: wrap; }
+.reserve-swap { font-size: clamp(8px, 1.05cqw, 12px); padding: .22cqw .5cqw; }
+.swap-pick { display: flex; flex-direction: column; gap: .4cqw; align-items: flex-start; }
+.picker-list { display: flex; flex-direction: column; gap: .35cqw; width: 100%; margin-bottom: .5cqw; }
+.picker-btn { display: flex; flex-direction: column; align-items: flex-start; gap: .1cqw; width: 100%; padding: .4cqw .6cqw; text-align: left; color: #efe8ff; background: rgba(255, 255, 255, .07); border: .2cqw solid rgba(255, 236, 190, .2); border-radius: .6cqw; cursor: pointer; }
+.picker-btn:hover { border-color: #ffd166; background: rgba(255, 209, 102, .14); }
+.picker-btn b { font-family: var(--pixel-font); font-weight: 400; font-size: clamp(8px, 1.1cqw, 13px); color: #fff2cc; }
+.picker-btn span { font-size: clamp(9px, 1.2cqw, 14px); color: #d8cff5; }
+.picker-btn small { font-size: clamp(8px, 1.08cqw, 13px); line-height: 1.25; color: #ffb4a2; }
+.picker-btn.is-unavailable { opacity: .74; }
+.picker-btn.is-unavailable:hover { border-color: #ff8a6a; background: rgba(255, 122, 90, .12); }
+.dex-ability { margin: .35cqw 0 0; font-size: clamp(9px, 1.25cqw, 14px); line-height: 1.3; color: #ffe8a8; }
+.dex-ability b { color: #fff2cc; }
+.reminder-layer { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 2cqw; background: rgba(8, 6, 20, .82); border-radius: 1.3cqw; }
+.reminder-panel { width: min(100%, 960px); max-height: 100%; display: flex; flex-direction: column; gap: .7cqw; padding: 1.2cqw 1.4cqw; overflow-y: auto; color: #f4edff; background: linear-gradient(#2c2358, #1d1740); border: .4cqw solid #ffd166; border-radius: 1cqw; box-shadow: 0 1cqw 0 rgba(5, 4, 14, .5); scrollbar-width: thin; }
+.reminder-head { display: flex; align-items: center; justify-content: space-between; gap: 1cqw; font-family: var(--pixel-font); font-size: clamp(9px, 1.4cqw, 16px); color: #ffd166; }
+.reminder-sub { margin: 0; font-size: clamp(11px, 1.45cqw, 16px); line-height: 1.35; color: #d8cff5; }
+.reminder-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5cqw; }
+.reminder-move { display: flex; flex-direction: column; align-items: flex-start; gap: .2cqw; padding: .55cqw .7cqw; text-align: left; color: #efe8ff; background: rgba(255, 255, 255, .07); border: .22cqw solid rgba(255, 236, 190, .22); border-radius: .7cqw; cursor: pointer; }
+.reminder-move:hover, .reminder-move:focus-visible { outline: none; border-color: #ffd166; background: rgba(255, 209, 102, .16); }
+.reminder-move-top { display: flex; justify-content: space-between; align-items: baseline; gap: .5cqw; width: 100%; }
+.reminder-move-top b { font-family: var(--pixel-font); font-weight: 400; font-size: clamp(8px, 1.15cqw, 14px); color: #fff2cc; }
+.reminder-move-top em { font-style: normal; font-family: var(--pixel-font); font-size: clamp(7px, .95cqw, 11px); color: #b4a9dc; white-space: nowrap; }
+.reminder-move-mid { display: flex; align-items: center; flex-wrap: wrap; gap: .25cqw .5cqw; }
+.reminder-move .mon-stat { color: #cfc5f2; }
+.reminder-move small { font-size: clamp(9px, 1.15cqw, 13px); line-height: 1.28; color: #cfc5f2; }
+.reminder-back { border-style: dashed; }
+@media (max-width: 720px) {
+  .reminder-grid { grid-template-columns: 1fr; }
+  .bag-pager .mini-btn { padding: .3cqw .7cqw; }
+  .tactic-list { grid-template-columns: 1fr; grid-template-rows: repeat(6, minmax(0, 1fr)); }
+  .tactic-name { font-size: 9px; }
+  .tactic-tag { font-size: 8px; }
 }

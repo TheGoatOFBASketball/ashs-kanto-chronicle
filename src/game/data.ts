@@ -1,11 +1,14 @@
 import type {
+  AbilityId,
   CosmeticDef,
   Element,
   EpisodeDef,
+  HeldEffect,
   ItemId,
   MoveDef,
   SignaturePhase,
   SpeciesDef,
+  StatusCondition,
   TacticDef,
   TacticId,
 } from './types';
@@ -102,9 +105,9 @@ export const MOVES: Record<string, MoveDef> = {
   bite: mv('bite', 'Bite', 'Normal', 60, 100, 25, 'Bites down hard with sharp teeth.'),
   headbutt: mv('headbutt', 'Headbutt', 'Normal', 70, 100, 15, 'A sturdy ram with the top of the head.'),
   body_slam: mv('body_slam', 'Body Slam', 'Normal', 75, 100, 10, 'Drops the whole body onto the foe. May paralyze.', { effect: { kind: 'status', target: 'foe', status: 'paralysis', chance: 30 } }),
-  hyper_fang: mv('hyper_fang', 'Hyper Fang', 'Normal', 80, 90, 10, 'A nasty bite that makes the foe flinch.'),
+  hyper_fang: mv('hyper_fang', 'Hyper Fang', 'Normal', 80, 90, 10, 'A nasty bite that may make the foe flinch.', { flinch: 20 }),
   slash: mv('slash', 'Slash', 'Normal', 70, 100, 15, 'A quick, clean cut with sharp claws.'),
-  take_down: mv('take_down', 'Take Down', 'Normal', 90, 85, 10, 'A reckless full-power charge.'),
+  take_down: mv('take_down', 'Take Down', 'Normal', 90, 85, 10, 'A reckless full-power charge that also hurts the user.', { recoil: 0.25 }),
   mega_punch: mv('mega_punch', 'Mega Punch', 'Normal', 80, 85, 10, 'A heavy, winding punch.'),
   mega_kick: mv('mega_kick', 'Mega Kick', 'Normal', 110, 75, 5, 'A powerful kick with a long wind-up.'),
   horn_attack: mv('horn_attack', 'Horn Attack', 'Normal', 65, 100, 15, 'Jabs the foe with a sharp horn.'),
@@ -158,7 +161,7 @@ export const MOVES: Record<string, MoveDef> = {
   mega_drain: mv('mega_drain', 'Mega Drain', 'Grass', 60, 100, 15, 'Drains more energy from the foe to heal.', { effect: { kind: 'drain', target: 'self', amount: 0.5 } }),
   giga_drain: mv('giga_drain', 'Giga Drain', 'Grass', 80, 100, 10, 'Drains a lot of energy from the foe.', { effect: { kind: 'drain', target: 'self', amount: 0.5 } }),
   petal_dance: mv('petal_dance', 'Petal Dance', 'Grass', 90, 100, 10, 'Cuts the foe with a storm of petals.'),
-  solar_beam: mv('solar_beam', 'Solar Beam', 'Grass', 110, 85, 5, 'Gathers sunlight and fires a powerful beam.'),
+  solar_beam: mv('solar_beam', 'Solar Beam', 'Grass', 110, 85, 5, 'Gathers sunlight for a turn, then fires a powerful beam.', { charge: 'took in sunlight!' }),
   synthesis: mv('synthesis', 'Synthesis', 'Grass', 0, 100, 8, 'Soaks up sunlight to restore half of max HP.', { effect: { kind: 'heal', target: 'self', amount: 0.5 } }),
 
   /* Flying */
@@ -167,16 +170,16 @@ export const MOVES: Record<string, MoveDef> = {
   wing_attack: mv('wing_attack', 'Wing Attack', 'Flying', 60, 100, 35, 'Strikes the foe with spread wings.'),
   aerial_ace: mv('aerial_ace', 'Aerial Ace', 'Flying', 60, 100, 20, 'A swift cut that never misses.', { alwaysHit: true }),
   drill_peck: mv('drill_peck', 'Drill Peck', 'Flying', 80, 100, 20, 'Twists the beak like a drill.'),
-  sky_attack: mv('sky_attack', 'Sky Attack', 'Flying', 110, 85, 5, 'Dives from high above in a blaze of light.'),
+  sky_attack: mv('sky_attack', 'Sky Attack', 'Flying', 110, 85, 5, 'Dives from high above in a blaze of light after a turn of charging.', { charge: 'is glowing brightly!' }),
 
   /* Bug */
   string_shot: mv('string_shot', 'String Shot', 'Bug', 0, 95, 30, 'Wraps the foe in silk and sharply lowers speed.', { effect: { kind: 'spd', target: 'foe', stages: 2 } }),
   leech_life: mv('leech_life', 'Leech Life', 'Bug', 40, 100, 15, 'Bites the foe and drains its energy.', { effect: { kind: 'drain', target: 'self', amount: 0.5 } }),
   fury_cutter: mv('fury_cutter', 'Fury Cutter', 'Bug', 50, 95, 20, 'Slices with sharp forelegs.'),
-  twineedle: mv('twineedle', 'Twineedle', 'Bug', 50, 100, 20, 'Strikes twice with both stingers. May poison.', { effect: { kind: 'status', target: 'foe', status: 'poison', chance: 20 } }),
+  twineedle: mv('twineedle', 'Twineedle', 'Bug', 50, 100, 20, 'Strikes twice with both stingers. May poison.', { hits: [2, 2], effect: { kind: 'status', target: 'foe', status: 'poison', chance: 20 } }),
   bug_bite: mv('bug_bite', 'Bug Bite', 'Bug', 60, 100, 20, 'Chews on the foe with strong mandibles.'),
   silver_wind: mv('silver_wind', 'Silver Wind', 'Bug', 60, 100, 10, 'A silvery wind that can raise attack.', { effect: { kind: 'atk', target: 'self', stages: 1, chance: 10 } }),
-  pin_missile: mv('pin_missile', 'Pin Missile', 'Bug', 60, 95, 20, 'Fires a volley of sharp pins.'),
+  pin_missile: mv('pin_missile', 'Pin Missile', 'Bug', 60, 95, 20, 'Fires a volley of two to five sharp pins.', { hits: [2, 5] }),
 
   /* Poison */
   poison_sting: mv('poison_sting', 'Poison Sting', 'Poison', 35, 100, 35, 'Stabs with a toxic barb that may poison.', { effect: { kind: 'status', target: 'foe', status: 'poison', chance: 30 } }),
@@ -197,20 +200,20 @@ export const MOVES: Record<string, MoveDef> = {
   sand_attack: mv('sand_attack', 'Sand Attack', 'Ground', 0, 100, 20, 'Throws sand to lower the foe\'s accuracy.', { effect: { kind: 'acc', target: 'foe', stages: 1 } }),
   mud_slap: mv('mud_slap', 'Mud-Slap', 'Ground', 20, 100, 10, 'Slaps mud into the foe\'s eyes and lowers its accuracy.', { effect: { kind: 'acc', target: 'foe', stages: 1, chance: 100 } }),
   bulldoze: mv('bulldoze', 'Bulldoze', 'Ground', 60, 100, 20, 'Shakes the ground and slows the foe.', { effect: { kind: 'spd', target: 'foe', stages: 1, chance: 100 } }),
-  dig: mv('dig', 'Dig', 'Ground', 80, 100, 10, 'Burrows underground and strikes from below.'),
+  dig: mv('dig', 'Dig', 'Ground', 80, 100, 10, 'Burrows underground for a turn, then strikes from below. Most moves cannot hit it underground.', { charge: 'burrowed underground!' }),
   magnitude: mv('magnitude', 'Magnitude', 'Ground', 70, 100, 20, 'A shaking quake that hits the foe.'),
   earthquake: mv('earthquake', 'Earthquake', 'Ground', 100, 100, 10, 'A powerful quake that shakes the whole field.'),
 
   /* Psychic */
-  confusion: mv('confusion', 'Confusion', 'Psychic', 50, 100, 25, 'A weak psychic force that confuses the foe.'),
-  psybeam: mv('psybeam', 'Psybeam', 'Psychic', 65, 100, 20, 'Fires a strange rainbow-coloured beam.'),
+  confusion: mv('confusion', 'Confusion', 'Psychic', 50, 100, 25, 'A weak psychic force that may confuse the foe.', { effect: { kind: 'confuse', target: 'foe', chance: 10 } }),
+  psybeam: mv('psybeam', 'Psybeam', 'Psychic', 65, 100, 20, 'Fires a strange rainbow-coloured beam that may confuse the foe.', { effect: { kind: 'confuse', target: 'foe', chance: 10 } }),
   psychic: mv('psychic', 'Psychic', 'Psychic', 90, 100, 10, 'A strong psychic blast that can lower defense.', { effect: { kind: 'def', target: 'foe', stages: 1, chance: 10 } }),
   meditate: mv('meditate', 'Meditate', 'Psychic', 0, 100, 20, 'Calms the mind and raises attack.', { effect: { kind: 'atk', target: 'self', stages: 1 } }),
   barrier: mv('barrier', 'Barrier', 'Psychic', 0, 100, 15, 'Builds a wall of light and sharply raises defense.', { effect: { kind: 'def', target: 'self', stages: 2 } }),
 
   /* Ghost */
   lick: mv('lick', 'Lick', 'Ghost', 30, 100, 30, 'Licks the foe with a cold tongue that may paralyze.', { effect: { kind: 'status', target: 'foe', status: 'paralysis', chance: 30 } }),
-  confuse_ray: mv('confuse_ray', 'Confuse Ray', 'Ghost', 0, 100, 15, 'A creepy light that confuses the foe and slows it.', { effect: { kind: 'spd', target: 'foe', stages: 1 } }),
+  confuse_ray: mv('confuse_ray', 'Confuse Ray', 'Ghost', 0, 100, 15, 'A creepy light that confuses the foe.', { effect: { kind: 'confuse', target: 'foe' } }),
   night_shade: mv('night_shade', 'Night Shade', 'Ghost', 60, 100, 15, 'A dark shadow that drains warmth.'),
   shadow_ball: mv('shadow_ball', 'Shadow Ball', 'Ghost', 80, 100, 15, 'Hurls a ball of dark shadows.'),
 
@@ -478,6 +481,42 @@ export function specialBaseOf(species: SpeciesDef): { spAtk: number; spDef: numb
 }
 
 /* ------------------------------------------------------------------ */
+/* ABILITIES                                                           */
+/* ------------------------------------------------------------------ */
+
+export interface AbilityDef {
+  name: string;
+  description: string;
+}
+
+export const ABILITIES: Record<AbilityId, AbilityDef> = {
+  static: { name: 'Static', description: 'A 30% chance to paralyze a foe that hits this Pokémon with a physical move.' },
+  poisonpoint: { name: 'Poison Point', description: 'A 30% chance to poison a foe that hits this Pokémon with a physical move.' },
+  blaze: { name: 'Blaze', description: 'Fire moves deal 50% more damage when the holder has one third of its HP or less.' },
+  torrent: { name: 'Torrent', description: 'Water moves deal 50% more damage when the holder has one third of its HP or less.' },
+  overgrow: { name: 'Overgrow', description: 'Grass moves deal 50% more damage when the holder has one third of its HP or less.' },
+  swarm: { name: 'Swarm', description: 'Bug moves deal 50% more damage when the holder has one third of its HP or less.' },
+  intimidate: { name: 'Intimidate', description: 'Lowers the foe\'s attack by one stage when this Pokémon enters the battle.' },
+  levitate: { name: 'Levitate', description: 'Ground moves cannot hit this Pokémon.' },
+};
+
+/** The ability of each species that has one. Other species fight without a special ability. */
+export const ABILITY_BY_SPECIES: Partial<Record<string, AbilityId>> = {
+  bulbasaur: 'overgrow', ivysaur: 'overgrow', oddish: 'overgrow', gloom: 'overgrow',
+  charmander: 'blaze', charmeleon: 'blaze', ponyta: 'blaze',
+  squirtle: 'torrent', wartortle: 'torrent', psyduck: 'torrent', staryu: 'torrent', starmie: 'torrent', lapras: 'torrent',
+  caterpie: 'swarm', butterfree: 'swarm', beedrill: 'poisonpoint',
+  pikachu: 'static', raichu: 'static', voltorb: 'static',
+  growlithe: 'intimidate', arcanine: 'intimidate', arbok: 'intimidate',
+  gastly: 'levitate', haunter: 'levitate', koffing: 'levitate', weezing: 'levitate',
+};
+
+/** Ability id of a species, or undefined when it has none. */
+export function abilityOfSpecies(speciesId: string): AbilityId | undefined {
+  return ABILITY_BY_SPECIES[speciesId];
+}
+
+/* ------------------------------------------------------------------ */
 /* PARTNERS, ITEMS, BOND                                               */
 /* ------------------------------------------------------------------ */
 
@@ -509,18 +548,50 @@ export interface ItemDef {
   catchBonus?: number;
   /** Highest catch chance (0..1) this Ball can reach. */
   catchMax?: number;
+  /** HP restored to one Pokémon (Potion, Super Potion). */
+  heal?: number;
+  /** Status conditions this item cures. 'all' cures any status condition. */
+  cures?: StatusCondition[] | 'all';
+  /** Restores a fainted Pokémon with half of its HP (Revive). */
+  revives?: boolean;
+  /** Restores HP to full and cures any status condition (Full Restore). */
+  full?: boolean;
+  /** Held item effect. When set, the item is given to a Pokémon instead of used. */
+  held?: HeldEffect;
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
   orb: { id: 'orb', name: 'Poké Ball', price: 200, short: 'BALL', catchBonus: 1, catchMax: 0.95, description: 'A capsule for catching wild Pokémon. It works best when the wild Pokémon is weak or has a status condition.' },
   greatball: { id: 'greatball', name: 'Great Ball', price: 600, short: 'GREAT', catchBonus: 1.5, catchMax: 0.98, description: 'A high-performance Ball for catching wild Pokémon. Its catch rate is 1.5 times that of a Poké Ball.' },
   ultraball: { id: 'ultraball', name: 'Ultra Ball', price: 1200, short: 'ULTRA', catchBonus: 2, catchMax: 0.99, description: 'A Ball with a very high catch rate. It catches wild Pokémon twice as often as a Poké Ball.' },
-  potion: { id: 'potion', name: 'Potion', price: 300, short: 'POTION', description: 'Restores 30 HP to one Pokémon.' },
-  superpotion: { id: 'superpotion', name: 'Super Potion', price: 700, short: 'SUPER', description: 'Restores 70 HP to one Pokémon.' },
-  revive: { id: 'revive', name: 'Revive', price: 1500, short: 'REVIVE', description: 'Wakes one fainted Pokémon and restores half of its HP.' },
+  potion: { id: 'potion', name: 'Potion', price: 300, short: 'POTION', heal: 30, description: 'Restores 30 HP to one Pokémon.' },
+  superpotion: { id: 'superpotion', name: 'Super Potion', price: 700, short: 'SUPER', heal: 70, description: 'Restores 70 HP to one Pokémon.' },
+  fullrestore: { id: 'fullrestore', name: 'Full Restore', price: 3000, short: 'FULL RESTORE', full: true, cures: 'all', description: 'Fully restores one Pokémon\'s HP and cures any status condition.' },
+  revive: { id: 'revive', name: 'Revive', price: 1500, short: 'REVIVE', revives: true, description: 'Wakes one fainted Pokémon and restores half of its HP.' },
+  fullheal: { id: 'fullheal', name: 'Full Heal', price: 600, short: 'FULL HEAL', cures: 'all', description: 'Cures any status condition of one Pokémon.' },
+  antidote: { id: 'antidote', name: 'Antidote', price: 100, short: 'ANTIDOTE', cures: ['poison'], description: 'Cures poison. Use it on a poisoned Pokémon.' },
+  paralyzeheal: { id: 'paralyzeheal', name: 'Paralyze Heal', price: 200, short: 'PARALYZE HEAL', cures: ['paralysis'], description: 'Cures paralysis of one Pokémon.' },
+  burnheal: { id: 'burnheal', name: 'Burn Heal', price: 250, short: 'BURN HEAL', cures: ['burn'], description: 'Heals a burn on one Pokémon.' },
+  iceheal: { id: 'iceheal', name: 'Ice Heal', price: 250, short: 'ICE HEAL', cures: ['freeze'], description: 'Thaws a frozen Pokémon.' },
+  awakening: { id: 'awakening', name: 'Awakening', price: 200, short: 'AWAKENING', cures: ['sleep'], description: 'Wakes a sleeping Pokémon.' },
+  cheriberry: { id: 'cheriberry', name: 'Cheri Berry', price: 300, short: 'CHERI BERRY', held: { cures: ['paralysis'] }, description: 'A held item. Cures paralysis once, when the holder gets paralyzed.' },
+  chestoberry: { id: 'chestoberry', name: 'Chesto Berry', price: 300, short: 'CHESTO BERRY', held: { cures: ['sleep'] }, description: 'A held item. Wakes the holder once, when it falls asleep.' },
+  pechaberry: { id: 'pechaberry', name: 'Pecha Berry', price: 300, short: 'PECHA BERRY', held: { cures: ['poison'] }, description: 'A held item. Cures poison once, when the holder is poisoned.' },
+  lumberry: { id: 'lumberry', name: 'Lum Berry', price: 600, short: 'LUM BERRY', held: { cures: 'all' }, description: 'A held item. Cures any status condition once.' },
+  sitrusberry: { id: 'sitrusberry', name: 'Sitrus Berry', price: 800, short: 'SITRUS BERRY', held: { healPct: 0.25 }, description: 'A held item. Restores 25% of max HP once, when HP drops to half or less.' },
+  magnet: { id: 'magnet', name: 'Magnet', price: 1500, short: 'MAGNET', held: { element: 'Electric', multiplier: 1.2 }, description: 'A held item. Electric moves deal 20% more damage.' },
+  charcoal: { id: 'charcoal', name: 'Charcoal', price: 1500, short: 'CHARCOAL', held: { element: 'Fire', multiplier: 1.2 }, description: 'A held item. Fire moves deal 20% more damage.' },
+  mysticwater: { id: 'mysticwater', name: 'Mystic Water', price: 1500, short: 'MYSTIC WATER', held: { element: 'Water', multiplier: 1.2 }, description: 'A held item. Water moves deal 20% more damage.' },
+  miracleseed: { id: 'miracleseed', name: 'Miracle Seed', price: 1500, short: 'MIRACLE SEED', held: { element: 'Grass', multiplier: 1.2 }, description: 'A held item. Grass moves deal 20% more damage.' },
 };
 
-export const ITEM_ORDER: ItemId[] = ['orb', 'greatball', 'ultraball', 'potion', 'superpotion', 'revive'];
+/** Every item in bag and shop order: Balls, medicine, then held items. */
+export const ITEM_ORDER: ItemId[] = [
+  'orb', 'greatball', 'ultraball',
+  'potion', 'superpotion', 'fullrestore', 'revive', 'fullheal', 'antidote', 'paralyzeheal', 'burnheal', 'iceheal', 'awakening',
+  'cheriberry', 'chestoberry', 'pechaberry', 'lumberry', 'sitrusberry',
+  'magnet', 'charcoal', 'mysticwater', 'miracleseed',
+];
 
 /* ------------------------------------------------------------------ */
 /* FIELD TACTICS                                                       */
@@ -550,6 +621,30 @@ export const TACTICS: TacticDef[] = [
     description: 'Swap partners at full speed. Your next switch-in gets +1 Speed and the foe gets no free hit.',
     unlockBadges: 3,
     hint: 'Unlocks with 3 badges',
+  },
+  {
+    id: 'charge',
+    name: 'Overcharge',
+    tag: 'Field Tactic',
+    description: 'Charge up like a big Thunderbolt finish. For the rest of this battle, your Electric moves never miss and land critical hits 25% of the time.',
+    unlockBadges: 5,
+    hint: 'Unlocks with 5 badges',
+  },
+  {
+    id: 'guard',
+    name: 'Never Give Up!',
+    tag: 'Field Tactic',
+    description: 'Ash-style grit. The first knockout hit on your active Pokémon this battle leaves it with 1 HP.',
+    unlockBadges: 6,
+    hint: 'Unlocks with 6 badges',
+  },
+  {
+    id: 'aura',
+    name: 'Champion\'s Aura',
+    tag: 'Field Tactic',
+    description: 'A bond that shines like the League. Cures your active Pokémon\'s status condition and raises its attack, defense, speed, accuracy and evasion by 1 stage.',
+    unlockBadges: 8,
+    hint: 'Unlocks with 8 badges',
   },
 ];
 

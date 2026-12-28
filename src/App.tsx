@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './game/audio';
 import { BOND_START_PARTNER } from './game/data';
-import { createCreature, listSaveSlots, loadRun, saveRun, saveRecency, type SaveSlotInfo } from './game/logic';
+import { createCreature, emptyBag, listSaveSlots, loadRun, saveRun, saveRecency, type SaveSlotInfo } from './game/logic';
 import { START_POSITION } from './game/maps';
 import { DEFAULT_OPTIONS, SAVE_VERSION, type GameRun } from './game/types';
 import { Adventure } from './components/Adventure';
@@ -67,7 +67,7 @@ export default function App() {
       dir: START_POSITION.dir,
       party: [partner],
       box: [],
-      bag: { orb: 5, greatball: 0, ultraball: 0, potion: 3, superpotion: 0, revive: 0 },
+      bag: { ...emptyBag(), orb: 5, potion: 3 },
       coins: 750,
       flags: { visited_pallet: true },
       seen: ['pikachu'],

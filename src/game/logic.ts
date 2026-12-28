@@ -1,14 +1,16 @@
-import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, FAIRY_TYPE_CHART, ITEMS, MOVES, SPECIES, TYPE_CHART, specialBaseOf } from './data';
+import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, FAIRY_TYPE_CHART, ITEMS, ITEM_ORDER, MOVES, SPECIES, TYPE_CHART, abilityOfSpecies, specialBaseOf } from './data';
 import {
   DEFAULT_OPTIONS,
   SAVE_KEY_PREFIX,
   SAVE_SLOT_COUNT,
   SAVE_VERSION,
+  type AbilityId,
   type Bag,
   type BallKind,
   type Creature,
   type Element,
   type GameRun,
+  type HeldEffect,
   type ItemId,
   type MoveEffect,
   type MoveInstance,
@@ -123,6 +125,11 @@ export function cloneCreature(c: Creature): Creature {
 
 export function cloneBag(bag: Bag): Bag {
   return { ...bag };
+}
+
+/** A bag with every item at 0. */
+export function emptyBag(): Bag {
+  return Object.fromEntries(ITEM_ORDER.map((id) => [id, 0])) as Bag;
 }
 
 export function speciesOf(c: Creature): SpeciesDef {
@@ -302,6 +309,89 @@ export function statusDamage(c: Creature): number {
   return 0;
 }
 
+/** True when a cure list removes this status condition. */
+export function curesStatus(cures: StatusCondition[] | 'all' | undefined, status: StatusCondition | undefined): boolean {
+  if (!cures || !status) return false;
+  return cures === 'all' || cures.includes(status);
+}
+
+/* ------------------------------ ABILITIES & HELD ITEMS ------------------------------ */
+
+/** Ability of a Pokémon, or undefined when its species has none. */
+export function abilityOf(c: Creature): AbilityId | undefined {
+  return abilityOfSpecies(c.speciesId);
+}
+
+/** Held item effect of a Pokémon, or undefined when it holds nothing. */
+export function heldOf(c: Creature): HeldEffect | undefined {
+  return c.heldItem ? ITEMS[c.heldItem]?.held : undefined;
+}
+
+/** Move types raised by the low-HP abilities (Blaze, Torrent, Overgrow, Swarm). */
+const LOW_HP_ABILITY_TYPE: Partial<Record<AbilityId, Element>> = {
+  blaze: 'Fire',
+  torrent: 'Water',
+  overgrow: 'Grass',
+  swarm: 'Bug',
+};
+
+/** Damage multiplier for one move type from the attacker's held item and low-HP ability. */
+export function typeBoost(c: Creature, moveType: Element): number {
+  let mult = 1;
+  const held = heldOf(c);
+  if (held?.element === moveType) mult *= held.multiplier ?? 1.2;
+  const ability = abilityOf(c);
+  if (ability && LOW_HP_ABILITY_TYPE[ability] === moveType && c.hp <= c.maxHp / 3) mult *= 1.5;
+  return mult;
+}
+
+/* ------------------------------ MEDICINE & HELD ITEMS IN THE BAG ------------------------------ */
+
+/** Error text for a medicine item on one Pokémon, or null when the item can be used on it. */
+export function medicineCheck(c: Creature, id: ItemId): string | null {
+  const item = ITEMS[id];
+  const name = speciesOf(c).name;
+  if (item.held) return `${item.name} is a held item. Give it to a Pokémon instead.`;
+  if (item.revives) return c.hp > 0 ? `${name} has not fainted. Save the ${item.name} for later.` : null;
+  if (!item.full && !item.heal && !item.cures) return `${item.name} cannot be used on a Pokémon.`;
+  if (c.hp <= 0) return `${name} has fainted. Wake it with a Revive first.`;
+  if (item.full) return c.hp >= c.maxHp && !c.status ? `${name} is already at full HP and healthy!` : null;
+  if (item.heal) return c.hp >= c.maxHp ? `${name} is already at full HP!` : null;
+  if (!c.status) return `${name} has no status condition.`;
+  if (!curesStatus(item.cures, c.status)) return `${item.name} does not cure ${STATUS_NAME[c.status].toLowerCase()}.`;
+  return null;
+}
+
+/** Uses a medicine item on one Pokémon and returns the result text. Call medicineCheck first. */
+export function applyMedicine(c: Creature, id: ItemId): string {
+  const item = ITEMS[id];
+  const name = speciesOf(c).name;
+  if (item.revives) {
+    c.hp = Math.max(1, Math.floor(c.maxHp / 2));
+    return `${name} woke up with ${c.hp} HP!`;
+  }
+  if (item.full) {
+    const had = c.status;
+    c.hp = c.maxHp;
+    c.status = undefined;
+    return had
+      ? `${name} recovered to full HP and its ${STATUS_NAME[had].toLowerCase()} was cured!`
+      : `${name} recovered to full HP!`;
+  }
+  if (item.heal) return `${name} recovered ${healCreature(c, item.heal)} HP!`;
+  const had = c.status;
+  if (had) c.status = undefined;
+  return `${name}'s ${had ? STATUS_NAME[had].toLowerCase() : 'status condition'} was cured!`;
+}
+
+/** Error text for giving a held item to one Pokémon, or null when it can hold it. */
+export function heldGiftCheck(c: Creature, id: ItemId): string | null {
+  const item = ITEMS[id];
+  if (!item.held) return `${item.name} is not a held item.`;
+  if (c.heldItem) return `${speciesOf(c).name} already holds ${ITEMS[c.heldItem].name}. Take it back first.`;
+  return null;
+}
+
 /* ------------------------------ HEALING ------------------------------ */
 
 export function healCreature(c: Creature, amount: number): number {
@@ -329,11 +419,26 @@ export function firstAliveIndex(party: Creature[]): number {
   return i >= 0 ? i : 0;
 }
 
+/** A move a Pokémon wants to learn, waiting for the player to pick a move to forget. */
+export interface PendingMove {
+  uid: string;
+  moveId: string;
+}
+
+export interface ExpGain {
+  messages: string[];
+  /** New moves that need the player's choice because the Pokémon already knows four moves. */
+  pending: PendingMove[];
+}
+
 /**
- * Adds exp to one creature. Returns a list of short messages for the battle log.
+ * Adds exp to one creature. Returns short messages for the battle log and the moves that
+ * need a choice. A Pokémon with four moves no longer loses a move on its own: the caller
+ * asks the player with learnMove.
  */
-export function awardExp(c: Creature, amount: number): string[] {
+export function awardExp(c: Creature, amount: number): ExpGain {
   const messages: string[] = [];
+  const pending: PendingMove[] = [];
   const name = speciesOf(c).name;
   c.exp += amount;
   messages.push(`${name} gained ${amount} EXP.`);
@@ -357,19 +462,66 @@ export function awardExp(c: Creature, amount: number): string[] {
     for (const entry of newMoves) {
       if (c.moves.some((m) => m.id === entry.move)) continue;
       const move = MOVES[entry.move];
+      if (!move) continue;
       if (c.moves.length < 4) {
         c.moves.push({ id: entry.move, pp: move.pp, maxPp: move.pp });
         messages.push(`${name} learned ${move.name}!`);
       } else {
-        const forgotten = c.moves.shift();
-        if (forgotten) {
-          c.moves.push({ id: entry.move, pp: move.pp, maxPp: move.pp });
-          messages.push(`${name} forgot ${MOVES[forgotten.id].name} and learned ${move.name}!`);
-        }
+        pending.push({ uid: c.uid, moveId: entry.move });
       }
     }
   }
-  return messages;
+  return { messages, pending };
+}
+
+/**
+ * Teaches a move by replacing the move at forgetIndex. A null index means the Pokémon
+ * skips the move (or simply learns it when it has a free slot).
+ */
+export function learnMove(c: Creature, moveId: string, forgetIndex: number | null): string {
+  const move = MOVES[moveId];
+  const name = speciesOf(c).name;
+  if (!move) return `${name} did not learn the move.`;
+  if (c.moves.some((m) => m.id === moveId)) return `${name} already knows ${move.name}.`;
+  if (forgetIndex === null || forgetIndex < 0 || forgetIndex >= c.moves.length) {
+    if (c.moves.length < 4) {
+      c.moves.push({ id: moveId, pp: move.pp, maxPp: move.pp });
+      return `${name} learned ${move.name}!`;
+    }
+    return `${name} did not learn ${move.name}.`;
+  }
+  const forgotten = c.moves[forgetIndex];
+  c.moves[forgetIndex] = { id: moveId, pp: move.pp, maxPp: move.pp };
+  return `${name} forgot ${MOVES[forgotten.id].name} and learned ${move.name}!`;
+}
+
+/** Moves a Pokémon can remember at its current level: its species learnset up to that level. */
+export function relearnableMoves(c: Creature): string[] {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const entry of speciesOf(c).learnset) {
+    if (entry.level > c.level || seen.has(entry.move) || !MOVES[entry.move]) continue;
+    seen.add(entry.move);
+    list.push(entry.move);
+  }
+  return list;
+}
+
+/** Move Reminder: teaches a move from the Pokémon's own learnset, replacing a chosen move. */
+export function relearnMove(c: Creature, moveId: string, forgetIndex: number | null): string {
+  const move = MOVES[moveId];
+  const name = speciesOf(c).name;
+  if (!move) return 'That move does not exist.';
+  if (!relearnableMoves(c).includes(moveId)) return `${name} cannot remember ${move.name} yet.`;
+  if (c.moves.some((m) => m.id === moveId)) return `${name} already knows ${move.name}.`;
+  if (forgetIndex === null || forgetIndex < 0 || forgetIndex >= c.moves.length) {
+    if (c.moves.length >= 4) return `${name} already knows four moves. Choose one to forget.`;
+    c.moves.push({ id: moveId, pp: move.pp, maxPp: move.pp });
+    return `${name} remembered ${move.name}!`;
+  }
+  const forgotten = c.moves[forgetIndex];
+  c.moves[forgetIndex] = { id: moveId, pp: move.pp, maxPp: move.pp };
+  return `${name} forgot ${MOVES[forgotten.id].name} and remembered ${move.name}!`;
 }
 
 /**
@@ -426,7 +578,8 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
   // Older saves load with the classic rules until the player changes an option.
   run.options = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   run.box = run.box ?? [];
-  run.bag = { orb: 0, greatball: 0, ultraball: 0, potion: 0, superpotion: 0, revive: 0, ...(run.bag as Partial<GameRun['bag']> | undefined) };
+  // Every item starts at 0 in an older save, so new items work without a save reset.
+  run.bag = { ...emptyBag(), ...(run.bag as Partial<GameRun['bag']> | undefined) };
   run.flags = run.flags ?? {};
   run.seen = run.seen ?? [];
   run.caught = run.caught ?? [];
@@ -438,6 +591,7 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
   run.equipped = { cap: run.equipped?.cap || 'cap_kanto', jacket: run.equipped?.jacket || 'jacket_kanto' };
   for (const c of [...run.party, ...run.box]) {
     ensureStatSpreads(c);
+    if (c.heldItem && !ITEMS[c.heldItem]?.held) delete c.heldItem;
     if (typeof c.bond !== 'number') c.bond = run.partnerUid && c.uid === run.partnerUid ? 40 : BOND_START;
     // Saves written before the modern move split have no special stats: fill them in from level and IVs.
     if (typeof c.spAtk !== 'number' || typeof c.spDef !== 'number') {
