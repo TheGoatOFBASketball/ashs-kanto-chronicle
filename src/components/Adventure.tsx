@@ -6,6 +6,7 @@ import {
   BOND_HEAL_GAIN,
   createCreature,
   healParty,
+  isBallItem,
   speciesOf,
 } from '../game/logic';
 import { drawWorldPerson, drawWorldPikachu } from '../game/pixels';
@@ -370,7 +371,7 @@ export function Adventure(props: Props) {
     const run = getRun();
     const item = ITEMS[id];
     if (run.bag[id] <= 0) return `You have no ${item.name} left.`;
-    if (id === 'orb') return 'Poké Balls can only be used in a wild battle.';
+    if (isBallItem(id)) return `${item.name} can only be used in a wild battle.`;
     if (id === 'revive') {
       const idx = run.party.findIndex((c) => c.hp <= 0);
       if (idx < 0) return 'None of your Pokémon have fainted. A Revive is not needed yet.';
@@ -422,7 +423,9 @@ export function Adventure(props: Props) {
     const run = getRun();
     const item = ITEMS[id];
     if (run.coins < item.price) {
-      return `Not enough coins! You need ${item.price - run.coins} more for a ${item.name}.`;
+      // "a Poké Ball", "a Great Ball", but "an Ultra Ball".
+      const article = /^[aeiou]/i.test(item.name) ? 'an' : 'a';
+      return `Not enough coins! You need ${item.price - run.coins} more for ${article} ${item.name}.`;
     }
     run.coins -= item.price;
     run.bag[id] += 1;

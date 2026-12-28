@@ -1,16 +1,21 @@
-import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, FAIRY_TYPE_CHART, MOVES, SPECIES, TYPE_CHART, specialBaseOf } from './data';
+import { BOND_CRIT, BOND_EVADE, BOND_HANG_ON, BOND_MAX, BOND_START, FAIRY_TYPE_CHART, ITEMS, MOVES, SPECIES, TYPE_CHART, specialBaseOf } from './data';
 import {
   DEFAULT_OPTIONS,
   SAVE_KEY_PREFIX,
   SAVE_SLOT_COUNT,
   SAVE_VERSION,
   type Bag,
+  type BallKind,
   type Creature,
   type Element,
   type GameRun,
+  type ItemId,
+  type MoveEffect,
   type MoveInstance,
   type SpeciesDef,
+  type Stages,
   type StatSpread,
+  type StatusCondition,
 } from './types';
 
 let uidCounter = 0;
@@ -138,6 +143,41 @@ export function typeMultiplier(attack: Element, defender: SpeciesDef, fairyMatch
   return first * second;
 }
 
+/** Stage multiplier for any battle stage (-3..+3): +1 gives 1.5x, -1 gives 0.67x. Used by stats, accuracy and evasion. */
+export function stageMult(stage: number): number {
+  return stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage);
+}
+
+/** Fresh battle stages: every stat, accuracy and evasion stage starts at 0. */
+export function freshStages(): Stages {
+  return { atk: 0, def: 0, spd: 0, acc: 0, eva: 0 };
+}
+
+/** The stage kinds a move effect can change (the keys of Stages). */
+export const STAGE_KINDS: ReadonlyArray<keyof Stages> = ['atk', 'def', 'spd', 'acc', 'eva'];
+
+/** True when a move effect kind changes one of the five battle stages. */
+export function isStageKind(kind: MoveEffect['kind'] | undefined): kind is keyof Stages {
+  return kind !== undefined && (STAGE_KINDS as ReadonlyArray<string>).includes(kind);
+}
+
+/** Moves a stage by delta within -3..+3. Returns false when it was already at the limit. */
+export function shiftStage(stages: Stages, kind: keyof Stages, delta: number): boolean {
+  const next = Math.max(-3, Math.min(3, stages[kind] + delta));
+  if (next === stages[kind]) return false;
+  stages[kind] = next;
+  return true;
+}
+
+/**
+ * Final hit chance in percent for a move: its accuracy, raised by the attacker's accuracy
+ * stage and divided by the target's evasion stage. Always between 5 and 100.
+ */
+export function moveHitChance(accuracy: number, accStage: number, evaStage: number): number {
+  const chance = (accuracy * stageMult(accStage)) / stageMult(evaStage);
+  return Math.max(5, Math.min(100, chance));
+}
+
 /* ------------------------------ BOND ------------------------------ */
 
 export const BOND_HEAL_GAIN = 5;
@@ -181,6 +221,87 @@ export function bondCanHangOn(bond: number): boolean {
   return bond >= BOND_HANG_ON;
 }
 
+/* ------------------------------ STATUS ------------------------------ */
+
+export const STATUS_NAME: Record<StatusCondition, string> = {
+  paralysis: 'Paralysis',
+  poison: 'Poison',
+  burn: 'Burn',
+  sleep: 'Sleep',
+  freeze: 'Freeze',
+};
+
+/** Three-letter tag shown on battle plates and party cards. */
+export const STATUS_TAG: Record<StatusCondition, string> = {
+  paralysis: 'PAR',
+  poison: 'PSN',
+  burn: 'BRN',
+  sleep: 'SLP',
+  freeze: 'FRZ',
+};
+
+/**
+ * Whether a status condition can be put on a species: Fire types cannot be burned,
+ * Poison types cannot be poisoned, Ice types cannot be frozen and Electric types
+ * cannot be paralyzed. A Pokémon that already has a status keeps it instead.
+ */
+export function canInflictStatus(species: SpeciesDef, status: StatusCondition): boolean {
+  if (status === 'burn') return species.element !== 'Fire' && species.secondary !== 'Fire';
+  if (status === 'poison') return species.element !== 'Poison' && species.secondary !== 'Poison';
+  if (status === 'freeze') return species.element !== 'Ice' && species.secondary !== 'Ice';
+  if (status === 'paralysis') return species.element !== 'Electric' && species.secondary !== 'Electric';
+  return true;
+}
+
+/** Catch-rate multiplier from a status condition: sleep and freeze help most. */
+export function statusCatchBonus(status?: StatusCondition): number {
+  if (status === 'sleep' || status === 'freeze') return 2;
+  if (status) return 1.5;
+  return 1;
+}
+
+/** True for the items that are thrown to catch wild Pokémon. */
+export function isBallItem(itemId: ItemId): itemId is BallKind {
+  return itemId === 'orb' || itemId === 'greatball' || itemId === 'ultraball';
+}
+
+/**
+ * Chance (0..1) that a thrown Ball catches a wild Pokémon. A weaker foe, a status
+ * condition and a better Ball all raise it. The chance stays between 6% and the
+ * Ball's own ceiling: 95% for a Poké Ball, 98% for a Great Ball, 99% for an Ultra Ball.
+ */
+export function catchChance(
+  catchRate: number,
+  hp: number,
+  maxHp: number,
+  status: StatusCondition | undefined,
+  ball: BallKind,
+): number {
+  const item = ITEMS[ball];
+  const hpFactor = 1 - 0.65 * (hp / Math.max(1, maxHp));
+  const chance = catchRate * hpFactor * statusCatchBonus(status) * (item.catchBonus ?? 1);
+  return Math.max(0.06, Math.min(item.catchMax ?? 0.95, chance));
+}
+
+/**
+ * Number of wobbles a Ball makes. A successful catch with a strong roll wobbles longer:
+ * 5 shakes when the roll is 15% of the catch chance or less, 4 when it is half the chance or
+ * less, and 3 otherwise. `failRoll` (0..1) picks 0-2 shakes for a catch that fails.
+ */
+export function catchShakeCount(success: boolean, roll: number, chance: number, failRoll: number): number {
+  if (!success) return Math.min(2, Math.floor(failRoll * 3));
+  if (roll <= chance * 0.15) return 5;
+  if (roll <= chance * 0.5) return 4;
+  return 3;
+}
+
+/** Leftover damage at the end of a turn: poison takes 1/8 max HP, a burn takes 1/16. */
+export function statusDamage(c: Creature): number {
+  if (c.status === 'poison') return Math.max(1, Math.floor(c.maxHp / 8));
+  if (c.status === 'burn') return Math.max(1, Math.floor(c.maxHp / 16));
+  return 0;
+}
+
 /* ------------------------------ HEALING ------------------------------ */
 
 export function healCreature(c: Creature, amount: number): number {
@@ -189,10 +310,11 @@ export function healCreature(c: Creature, amount: number): number {
   return c.hp - before;
 }
 
-/** Full heal at a Pokémon Center: HP, PP and a bond boost for the whole party. */
+/** Full heal at a Pokémon Center: HP, PP, status conditions and a bond boost for the whole party. */
 export function healParty(party: Creature[], bondGain = 0): void {
   for (const c of party) {
     c.hp = c.maxHp;
+    c.status = undefined;
     for (const m of c.moves) m.pp = m.maxPp;
     if (bondGain > 0) addBond(c, bondGain);
   }
@@ -304,7 +426,7 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
   // Older saves load with the classic rules until the player changes an option.
   run.options = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   run.box = run.box ?? [];
-  run.bag = { orb: 0, potion: 0, superpotion: 0, revive: 0, ...(run.bag as Partial<GameRun['bag']> | undefined) };
+  run.bag = { orb: 0, greatball: 0, ultraball: 0, potion: 0, superpotion: 0, revive: 0, ...(run.bag as Partial<GameRun['bag']> | undefined) };
   run.flags = run.flags ?? {};
   run.seen = run.seen ?? [];
   run.caught = run.caught ?? [];

@@ -221,6 +221,8 @@ export function drawPersonSheet(
 
 const ITEM_FILE: Record<string, string> = {
   orb: 'orb',
+  greatball: 'greatball',
+  ultraball: 'ultraball',
   potion: 'potion',
   superpotion: 'superpotion',
   revive: 'revive',

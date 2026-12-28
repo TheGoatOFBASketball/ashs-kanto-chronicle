@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, SPECIES_LIST, elementColor } from '../game/data';
-import { bondOf, bondTier, expToNext, speciesOf } from '../game/logic';
+import { STATUS_NAME, STATUS_TAG, bondOf, bondTier, expToNext, isBallItem, speciesOf } from '../game/logic';
 import { DEFAULT_OPTIONS, type GameOptions, type GameRun, type ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 import { artUrl, badgeUrl, itemKey } from '../game/gameArt';
@@ -35,7 +35,7 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
 
 /** Modern battle rules: off by default so the core game plays like FireRed. */
 const OPTION_DEFS: Array<{ key: keyof GameOptions; name: string; description: string }> = [
-  { key: 'expShare', name: 'Party Exp. Share', description: 'All healthy party Pokémon gain EXP from a win. Off: only Pokémon that battled gain EXP.' },
+  { key: 'expShare', name: 'Party Exp. Share', description: 'All healthy party Pokémon gain EXP each time a foe is defeated. Off: only Pokémon that battled gain EXP.' },
   { key: 'physicalSpecialSplit', name: 'Gen 4+ move split', description: 'Special moves use Sp. Atk and Sp. Def. Off: every move uses Attack and Defense, like a simple classic rule set.' },
   { key: 'fairyMatchups', name: 'Fairy matchups', description: 'Fairy moves use the modern type chart: strong against Dragon and Fighting, resisted by Fire and Poison.' },
 ];
@@ -153,6 +153,9 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                           <span>Lv.{c.level}</span>
                           {i === 0 && <em className="lead-chip">LEAD</em>}
                           {c.uid === run.partnerUid && <em className="partner-chip">PARTNER</em>}
+                          {alive && c.status && (
+                            <span className={`status-badge is-${c.status}`} title={STATUS_NAME[c.status]}>{STATUS_TAG[c.status]}</span>
+                          )}
                           {!alive && <em className="status-chip">FAINTED</em>}
                         </div>
                         <div className="menu-mon-tags">
@@ -252,7 +255,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         disabled={run.bag[id] <= 0}
                         onClick={() => useItem(id)}
                       >
-                        {id === 'orb' ? 'Battle only' : 'Use'}
+                        {isBallItem(id) ? 'Battle only' : 'Use'}
                       </button>
                     </div>
                   );
@@ -265,7 +268,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                 </div>
                 <div className="side-card">
                   <h4>Using items here</h4>
-                  <p>Potions heal the most tired Pokémon. A Revive wakes the first fainted Pokémon. Poké Balls work only in wild battles.</p>
+                  <p>Potions heal the most tired Pokémon. A Revive wakes the first fainted Pokémon. Balls work only in wild battles, and a Great Ball or Ultra Ball catches wild Pokémon more often than a Poké Ball.</p>
                 </div>
                 <div className="side-card">
                   <h4>Poké Marts</h4>
@@ -513,7 +516,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                 </div>
                 <div className="side-card">
                   <h4>Party Exp. Share</h4>
-                  <p>When on, every healthy party Pokémon gets EXP after a win. Pokémon that battled still earn the most.</p>
+                  <p>When on, every healthy party Pokémon gets EXP each time a foe is defeated. Pokémon that battled still earn the most.</p>
                 </div>
                 <div className="side-card">
                   <h4>Move split and Fairy</h4>

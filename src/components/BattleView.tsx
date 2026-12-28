@@ -1,6 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { ITEMS, ITEM_ORDER, MOVES, TACTICS, elementColor } from '../game/data';
 import {
+  STATUS_NAME,
+  STATUS_TAG,
   addBond,
   awardEvs,
   awardExp,
@@ -8,20 +10,30 @@ import {
   bondCritBonus,
   bondEvadeBonus,
   bondOf,
+  canInflictStatus,
+  catchChance,
+  catchShakeCount,
   checkEvolution,
   cloneBag,
   cloneCreature,
   expToNext,
   firstAliveIndex,
+  freshStages,
+  isBallItem,
+  isStageKind,
+  moveHitChance,
   partyHasAlive,
+  shiftStage,
   speciesOf,
+  stageMult,
+  statusDamage,
   typeMultiplier,
 } from '../game/logic';
 import { drawCreature, drawPokeball } from '../game/pixels';
 import { artImg, drawItemIcon, drawMon } from '../game/gameArt';
 import { drawBattleBackground } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
-import type { Bag, BattleOutcome, BattleSetup, Creature, GameOptions, ItemId, MoveDef, Stages, TacticId } from '../game/types';
+import type { Bag, BallKind, BattleOutcome, BattleSetup, Creature, GameOptions, ItemId, MoveDef, Stages, StatusCondition, TacticId } from '../game/types';
 import { PixelSprite } from './PixelSprite';
 
 interface Props {
@@ -46,6 +58,8 @@ interface BallFx {
   createdAt: number;
   shakes: number;
   success: boolean;
+  /** Which Ball was thrown (Poké Ball, Great Ball or Ultra Ball), for its sprite. */
+  item: BallKind;
 }
 
 interface Fx {
@@ -53,6 +67,8 @@ interface Fx {
   enemyHitAt: number;
   playerLungeAt: number;
   enemyLungeAt: number;
+  /** Start of the mid-battle evolution pulse on the player's sprite, or -9999. */
+  evolveAt: number;
   ball: BallFx | null;
 }
 
@@ -87,6 +103,8 @@ interface BState {
   foeSignatureDone: boolean;
   /** Party indexes that have been on the field this battle (they earn full battle EXP). */
   participants: number[];
+  /** Turns left asleep per Pokémon uid; the count is rolled when sleep starts. */
+  sleepTurns: Record<string, number>;
 }
 
 interface Focus {
@@ -116,11 +134,39 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 const now = () => performance.now();
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-const stageMult = (stage: number): number => (stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage));
+/** Poké Ball timing in ms: throw flight, first wobble, gap between wobbles, wobble length and lock delay. */
+const BALL_FLIGHT_MS = 460;
+const BALL_SHAKE_START = 650;
+const BALL_SHAKE_GAP = 270;
+const BALL_SHAKE_LEN = 230;
+const BALL_LOCK_DELAY = 20;
+/** Start time of wobble number i (0-based) after the throw. */
+const ballShakeAt = (i: number) => BALL_SHAKE_START + i * BALL_SHAKE_GAP;
+/** Time after the throw when a Ball that wobbled `shakes` times locks (success) or breaks free. */
+const ballLockAt = (shakes: number) => ballShakeAt(shakes) + BALL_LOCK_DELAY;
+/** A failed catch pops open at this time, after at most two wobbles. */
+const BALL_BREAK_AT = 1440;
+/** How long the evolution animation plays on the field sprite, and its slow white pulse period. */
+const EVOLVE_MS = 1300;
+const EVOLVE_PULSE_MS = 280;
 
-const effSpeed = (c: Creature, st: Stages): number => c.spd * stageMult(st.spd);
+// Paralysis halves Speed.
+const effSpeed = (c: Creature, st: Stages): number => {
+  const raw = c.spd * stageMult(st.spd);
+  return c.status === 'paralysis' ? raw * 0.5 : raw;
+};
 
-const STAT_LABEL: Record<keyof Stages, string> = { atk: 'attack', def: 'defense', spd: 'speed' };
+/** Words for the five battle stages, used in battle messages. */
+const STAT_LABEL: Record<keyof Stages, string> = { atk: 'attack', def: 'defense', spd: 'speed', acc: 'accuracy', eva: 'evasion' };
+
+/** Battle text when a status condition starts. */
+const STATUS_LINE: Record<StatusCondition, (label: string) => string> = {
+  paralysis: (l) => `${l} was paralyzed! It may be unable to move!`,
+  poison: (l) => `${l} was poisoned!`,
+  burn: (l) => `${l} was burned!`,
+  sleep: (l) => `${l} fell asleep!`,
+  freeze: (l) => `${l} was frozen solid!`,
+};
 
 function findUsableMoves(c: Creature): Array<{ inst: Creature['moves'][number]; index: number }> {
   return c.moves
@@ -160,7 +206,9 @@ function calcDamage(
   // With the modern move split on, special moves use Sp. Atk and Sp. Def. Otherwise every move is physical.
   const attackStat = special ? attacker.spAtk ?? attacker.atk : attacker.atk;
   const defenceStat = special ? defender.spDef ?? defender.def : defender.def;
-  const atk = attackStat * stageMult(atkStage);
+  // A burn halves the Attack stat of physical moves.
+  const burned = attacker.status === 'burn' && !special ? 0.5 : 1;
+  const atk = attackStat * stageMult(atkStage) * burned;
   const def = defenceStat * stageMult(defStage);
   const base = Math.floor((((2 * attacker.level) / 5 + 2) * move.power * atk) / def / 50) + 2;
   const stab = speciesOf(attacker).element === move.type ? 1.25 : 1;
@@ -182,10 +230,22 @@ function chooseFoeMove(foe: Creature, target: Creature, foeStages: Stages, targe
       if (speciesOf(foe).element === move.type) score *= 1.15;
     } else if (move.effect?.kind === 'heal') {
       score = foe.hp < foe.maxHp * 0.45 ? 90 : 8;
-    } else if (move.effect?.kind === 'atk' || move.effect?.kind === 'def' || move.effect?.kind === 'spd') {
+    } else if (move.effect && isStageKind(move.effect.kind)) {
+      const kind = move.effect.kind;
       const own = move.effect.target === 'self';
-      const st = own ? foeStages[move.effect.kind] : targetStages[move.effect.kind];
-      score = st < 2 && foe.hp > foe.maxHp * 0.5 ? 32 : 4;
+      const st = own ? foeStages[kind] : targetStages[kind];
+      // A self-buff is worth a turn until it is near the top; a foe debuff only while it can still fall.
+      // 38 lets a 40-power STAB attack win most turns, while a stage move still shows up now and then.
+      const useful = own ? st < 2 : st > -3;
+      score = useful && foe.hp > foe.maxHp * 0.5 ? 38 : 4;
+    } else if (move.effect?.kind === 'status' && move.effect.status) {
+      // A status move is worth a turn only when it can actually affect the target.
+      const status = move.effect.status;
+      const works =
+        !target.status &&
+        canInflictStatus(speciesOf(target), status) &&
+        typeMultiplier(move.type, speciesOf(target), fairyMatchups) > 0;
+      score = works ? 42 * ((move.effect.chance ?? 100) / 100) * (0.75 + Math.random() * 0.5) : 0;
     } else {
       score = 20;
     }
@@ -203,6 +263,9 @@ function initialState(props: Props): BState {
   const seen = new Set(props.seen);
   for (const o of opp) seen.add(o.speciesId);
   const activeIndex = firstAliveIndex(party);
+  // A Pokémon that is still asleep when a battle starts gets a fresh sleep count.
+  const sleepTurns: Record<string, number> = {};
+  for (const c of [...party, ...opp]) if (c.status === 'sleep') sleepTurns[c.uid] = 2 + Math.floor(Math.random() * 3);
   return {
     setup: props.setup,
     party,
@@ -220,9 +283,9 @@ function initialState(props: Props): BState {
     notice: '',
     busy: true,
     forcedSwitch: false,
-    playerStages: { atk: 0, def: 0, spd: 0 },
-    oppStages: { atk: 0, def: 0, spd: 0 },
-    fx: { playerHitAt: -9999, enemyHitAt: -9999, playerLungeAt: -9999, enemyLungeAt: -9999, ball: null },
+    playerStages: freshStages(),
+    oppStages: freshStages(),
+    fx: { playerHitAt: -9999, enemyHitAt: -9999, playerLungeAt: -9999, enemyLungeAt: -9999, evolveAt: -9999, ball: null },
     turns: 0,
     runAttempts: 0,
     caughtSpecies: undefined,
@@ -232,6 +295,7 @@ function initialState(props: Props): BState {
     switchMomentum: false,
     hangOnUsed: false,
     foeSignatureDone: false,
+    sleepTurns,
   };
 }
 
@@ -353,6 +417,38 @@ export function BattleView(props: Props) {
 
   /* ------------------------- Move execution ------------------------- */
 
+  /** Removes a status condition and any sleep count from a battler. */
+  const clearStatus = (c: Creature): void => {
+    c.status = undefined;
+    delete b().sleepTurns[c.uid];
+  };
+
+  /** Puts a status condition on a battler. Returns true when it stuck. */
+  const inflictStatus = async (
+    target: Creature,
+    targetSide: 'player' | 'foe',
+    status: StatusCondition,
+    loud = false,
+  ): Promise<boolean> => {
+    const st = b();
+    if (target.hp <= 0) return false;
+    const label = labelFor(target, targetSide);
+    if (target.status) {
+      if (loud) await say(`${label} already has a status condition!`, 750);
+      return false;
+    }
+    if (!canInflictStatus(speciesOf(target), status)) {
+      if (loud) await say(`It doesn't affect ${label}...`, 800);
+      return false;
+    }
+    target.status = status;
+    if (status === 'sleep') st.sleepTurns[target.uid] = 2 + Math.floor(Math.random() * 3);
+    audio.statDown();
+    force();
+    await say(STATUS_LINE[status](label), 850);
+    return true;
+  };
+
   const executeMove = async (side: 'player' | 'foe', moveId: string): Promise<void> => {
     const st = b();
     const attacker = side === 'player' ? st.party[st.activeIndex] : st.opp[st.oppIndex];
@@ -364,6 +460,30 @@ export function BattleView(props: Props) {
     const defLabel = labelFor(defender, side === 'player' ? 'foe' : 'player');
     const hornActive = side === 'player' && st.tacticUsed === 'horn';
 
+    // Status conditions can stop a move before it starts. A move that never happens costs no PP.
+    if (attacker.status === 'sleep') {
+      const left = (st.sleepTurns[attacker.uid] ?? 1) - 1;
+      if (left > 0) {
+        st.sleepTurns[attacker.uid] = left;
+        await say(`${attLabel} is fast asleep.`, 750);
+        return;
+      }
+      clearStatus(attacker);
+      audio.ui();
+      await say(`${attLabel} woke up!`, 650);
+    } else if (attacker.status === 'freeze') {
+      if (Math.random() >= 0.2) {
+        await say(`${attLabel} is frozen solid!`, 750);
+        return;
+      }
+      clearStatus(attacker);
+      audio.ui();
+      await say(`${attLabel} thawed out!`, 650);
+    } else if (attacker.status === 'paralysis' && Math.random() < 0.25) {
+      await say(`${attLabel} is fully paralyzed! It can't move!`, 800);
+      return;
+    }
+
     const inst = attacker.moves.find((m) => m.id === moveId && m.pp > 0);
     if (inst) inst.pp = Math.max(0, inst.pp - 1);
 
@@ -373,8 +493,16 @@ export function BattleView(props: Props) {
     force();
     await pause(130);
 
+    // Moves that target the user (buffs, healing) always land.
+    const selfTarget = move.effect?.target === 'self';
+    // A status move that the target's type ignores (like Thunder Wave on a Ground type) never rolls to hit.
+    const statusIgnored =
+      move.power <= 0 &&
+      move.effect?.kind === 'status' &&
+      effectiveMultiplier(move.type, defender, hornActive, props.options.fairyMatchups) <= 0;
+
     // Bond perk: a partner with high bond can read a foe's move and dodge it.
-    if (side === 'foe') {
+    if (side === 'foe' && !selfTarget) {
       const dodge = bondEvadeBonus(bondOf(defender));
       if (dodge > 0 && Math.random() < dodge) {
         audio.ui();
@@ -383,9 +511,14 @@ export function BattleView(props: Props) {
       }
     }
 
-    if (Math.random() * 100 >= move.accuracy) {
-      await say(`${attLabel}'s attack missed!`, 650);
-      return;
+    // Hit check: the move's accuracy, raised by the attacker's accuracy stage and divided
+    // by the defender's evasion stage. Moves that never miss skip this roll.
+    if (!selfTarget && !move.alwaysHit && !statusIgnored) {
+      const hitChance = moveHitChance(move.accuracy, atkStages.acc, defStages.eva);
+      if (Math.random() * 100 >= hitChance) {
+        await say(`${attLabel}'s attack missed!`, 650);
+        return;
+      }
     }
 
     // Status moves: buffs, debuffs and healing.
@@ -400,17 +533,24 @@ export function BattleView(props: Props) {
         else await say(`${attLabel} is already at full health!`, 700);
         return;
       }
+      if (effect.kind === 'status') {
+        if (!effect.status) return;
+        // A status move that the target's type ignores does nothing (for example Thunder Wave on a Ground type).
+        if (statusIgnored) {
+          await say(`It doesn't affect ${defLabel}...`, 800);
+          return;
+        }
+        await inflictStatus(defender, side === 'player' ? 'foe' : 'player', effect.status, true);
+        return;
+      }
       const targetStages = effect.target === 'self' ? atkStages : defStages;
-      if (effect.kind !== 'atk' && effect.kind !== 'def' && effect.kind !== 'spd') return;
+      if (!isStageKind(effect.kind)) return;
       const statName = STAT_LABEL[effect.kind];
       const delta = (effect.stages ?? 1) * (effect.target === 'self' ? 1 : -1);
       const owner = effect.target === 'self' ? attLabel : defLabel;
-      const current = targetStages[effect.kind];
-      const next = clamp(current + delta, -3, 3);
-      if (next === current) {
+      if (!shiftStage(targetStages, effect.kind, delta)) {
         await say(`${owner}'s ${statName} won't go any ${delta > 0 ? 'higher' : 'lower'}!`, 700);
       } else {
-        targetStages[effect.kind] = next;
         if (side === 'player') {
           if (delta > 0) audio.statUp();
           else audio.statDown();
@@ -473,6 +613,7 @@ export function BattleView(props: Props) {
     if (hungOn) {
       await say(`${defLabel} hung on with 1 HP! Its bond with you kept it standing!`, 1150);
     } else if (defender.hp <= 0) {
+      clearStatus(defender);
       audio.faint();
       await say(`${defLabel} fainted!`, 800);
     }
@@ -488,6 +629,34 @@ export function BattleView(props: Props) {
       }
     }
 
+    // Secondary effects: some damaging moves leave a status condition or change a stat.
+    // A damaging move only triggers its effect when its data gives an explicit chance;
+    // drain effects are handled above.
+    const secondary = defender.hp > 0 ? move.effect : undefined;
+    if (secondary && Math.random() * 100 < (secondary.chance ?? 0)) {
+      const targetSide = side === 'player' ? 'foe' : 'player';
+      if (secondary.kind === 'status' && secondary.status) {
+        await inflictStatus(defender, targetSide, secondary.status);
+      } else if (isStageKind(secondary.kind)) {
+        const kind = secondary.kind;
+        const own = secondary.target === 'self';
+        const owner = own ? attacker : defender;
+        const stages = own ? atkStages : defStages;
+        const delta = (secondary.stages ?? 1) * (own ? 1 : -1);
+        if (shiftStage(stages, kind, delta)) {
+          if (side === 'player') {
+            if (delta > 0) audio.statUp();
+            else audio.statDown();
+          }
+          force();
+          await say(
+            `${labelFor(owner, own ? side : targetSide)}'s ${STAT_LABEL[kind]} ${delta > 0 ? 'rose' : 'fell'}${Math.abs(delta) > 1 ? ' sharply' : ''}!`,
+            750,
+          );
+        }
+      }
+    }
+
     // The shield only spins and reflects while its partner is still standing.
     if (shieldActive && defender.hp > 0) {
       st.counterTurnsLeft = Math.max(0, st.counterTurnsLeft - 1);
@@ -499,11 +668,43 @@ export function BattleView(props: Props) {
         force();
         await say(`Counter Shield bounced ${reflected} damage back at ${speciesOf(foe).name}!`, 900);
         if (foe.hp <= 0) {
+          clearStatus(foe);
           audio.faint();
           await say(`Foe ${speciesOf(foe).name} fainted!`, 800);
         }
       }
       await say(st.counterTurnsLeft > 0 ? `Counter Shield holds for ${st.counterTurnsLeft} more turn${st.counterTurnsLeft > 1 ? 's' : ''}.` : 'Counter Shield faded.', 650);
+    }
+  };
+
+  /* ------------------------- Status end of turn ------------------------- */
+
+  /**
+   * Leftover status damage at the end of a turn: poison takes 1/8 max HP and a
+   * burn takes 1/16. The player's Pokémon is checked first and the loop stops
+   * when a Pokémon faints, so both active Pokémon never faint from status in
+   * the same turn and the caller can hand the faint to its usual handler.
+   */
+  const endOfTurn = async (): Promise<void> => {
+    const st = b();
+    for (const side of ['player', 'foe'] as const) {
+      const target = side === 'player' ? st.party[st.activeIndex] : st.opp[st.oppIndex];
+      const dmg = statusDamage(target);
+      if (target.hp <= 0 || dmg <= 0) continue;
+      const label = labelFor(target, side);
+      const poison = target.status === 'poison';
+      target.hp = Math.max(0, target.hp - dmg);
+      if (side === 'player') st.fx.playerHitAt = now();
+      else st.fx.enemyHitAt = now();
+      audio.hit(false);
+      force();
+      await say(poison ? `${label} is hurt by poison!` : `${label} is hurt by its burn!`, 800);
+      if (target.hp <= 0) {
+        clearStatus(target);
+        audio.faint();
+        await say(`${label} fainted!`, 800);
+        return;
+      }
     }
   };
 
@@ -531,35 +732,19 @@ export function BattleView(props: Props) {
     finish('lose');
   };
 
-  const handleOppFaint = async (): Promise<void> => {
+  /**
+   * Gives one defeated foe's EXP to the party, then evolves any Pokémon that reached its
+   * evolution level. Called as soon as each foe faints, so a Pokémon can level up and
+   * evolve in the middle of a trainer battle.
+   */
+  const awardFaintExp = async (fallen: Creature): Promise<void> => {
     const st = b();
-    const next = st.opp.findIndex((c, i) => i > st.oppIndex && c.hp > 0);
-    if (next >= 0) {
-      st.oppIndex = next;
-      st.oppStages = { atk: 0, def: 0, spd: 0 };
-      force();
-      await pause(250);
-      await say(`${st.setup.opponentName} sent out ${speciesOf(st.opp[next]).name}!`, 700);
-      toMenu();
-      return;
-    }
-
-    // Victory!
-    st.phase = 'busy';
-    st.busy = true;
-    force();
-    audio.victory(st.setup.isGym ? 'gym' : st.setup.kind === 'wild' ? 'wild' : 'trainer');
-    await say('You won the battle!', 900);
-    const active = st.party[st.activeIndex];
-    let totalExp = 0;
-    for (const fallen of st.opp) {
-      const sp = speciesOf(fallen);
-      totalExp += Math.floor(sp.expYield * fallen.level * 0.45 * (st.setup.kind === 'trainer' ? 1.5 : 1));
-    }
+    const sp = speciesOf(fallen);
+    const totalExp = Math.floor(sp.expYield * fallen.level * 0.45 * (st.setup.kind === 'trainer' ? 1.5 : 1));
     if (totalExp > 0) {
+      const active = st.party[st.activeIndex];
       const msgs: string[] = [];
-      const activeMsgs = awardExp(active, totalExp);
-      msgs.push(...activeMsgs);
+      if (active.hp > 0) msgs.push(...awardExp(active, totalExp));
       // Exp. Share is off by default (Options): then only the Pokémon that battled gain EXP.
       const battlers = new Set(st.participants.filter((i) => i !== st.activeIndex));
       const receivers = new Set<number>(battlers);
@@ -581,18 +766,54 @@ export function BattleView(props: Props) {
         force();
         await say(msg, msg.includes('grew to') || msg.includes('learned') ? 900 : 620);
       }
-      for (const c of st.party) {
-        const sp = speciesOf(c);
-        if (sp.evolvesTo && sp.evolveLevel && c.level >= sp.evolveLevel) {
-          await say(`What? ${sp.name} is evolving!`, 900);
-          audio.evolve();
-          await pause(450);
-          const evoMsg = checkEvolution(c);
-          force();
-          if (evoMsg) await say(evoMsg, 1100);
-        }
+    }
+    // Evolution happens right away, so Pokémon can evolve in the middle of a battle.
+    // Fainted Pokémon wait; a big EXP gain can cross two levels at once (Caterpie -> Metapod -> Butterfree).
+    for (const c of st.party) {
+      if (c.hp <= 0) continue;
+      for (let stage = 0; stage < 3; stage += 1) {
+        const cs = speciesOf(c);
+        if (!cs.evolvesTo || !cs.evolveLevel || c.level < cs.evolveLevel) break;
+        const onField = c === st.party[st.activeIndex];
+        if (onField) st.fx.evolveAt = now();
+        st.message = `What? ${cs.name} is evolving!`;
+        force();
+        audio.evolve();
+        await pause(onField ? EVOLVE_MS : 900);
+        const evoMsg = checkEvolution(c);
+        if (onField) st.fx.evolveAt = -9999;
+        if (!evoMsg) break;
+        const evolved = speciesOf(c);
+        st.seen.add(evolved.id);
+        st.caught.add(evolved.id);
+        force();
+        await say(evoMsg, 1100);
       }
     }
+  };
+
+  const handleOppFaint = async (): Promise<void> => {
+    const st = b();
+    // EXP, level-ups and evolution happen the moment a foe faints (FireRed style).
+    await awardFaintExp(st.opp[st.oppIndex]);
+    const next = st.opp.findIndex((c, i) => i > st.oppIndex && c.hp > 0);
+    if (next >= 0) {
+      st.oppIndex = next;
+      st.oppStages = freshStages();
+      force();
+      await pause(250);
+      await say(`${st.setup.opponentName} sent out ${speciesOf(st.opp[next]).name}!`, 700);
+      toMenu();
+      return;
+    }
+
+    // Victory!
+    st.phase = 'busy';
+    st.busy = true;
+    force();
+    audio.victory(st.setup.isGym ? 'gym' : st.setup.kind === 'wild' ? 'wild' : 'trainer');
+    await say('You won the battle!', 900);
+    const active = st.party[st.activeIndex];
     if (st.setup.reward > 0) {
       st.coins += st.setup.reward;
       force();
@@ -638,6 +859,15 @@ export function BattleView(props: Props) {
       await handleOppFaint();
       return;
     }
+    await endOfTurn();
+    if (st.party[st.activeIndex].hp <= 0) {
+      await handlePlayerFaint();
+      return;
+    }
+    if (st.opp[st.oppIndex].hp <= 0) {
+      await handleOppFaint();
+      return;
+    }
     st.turns += 1;
     toMenu();
   };
@@ -674,12 +904,14 @@ export function BattleView(props: Props) {
       }
     }
 
-    if (st.opp[st.oppIndex].hp <= 0) {
-      await handleOppFaint();
-      return;
-    }
+    // Poison and burn hurt at the end of the turn, unless the battle just ended.
+    if (st.opp[st.oppIndex].hp > 0 && st.party[st.activeIndex].hp > 0) await endOfTurn();
     if (st.party[st.activeIndex].hp <= 0) {
       await handlePlayerFaint();
+      return;
+    }
+    if (st.opp[st.oppIndex].hp <= 0) {
+      await handleOppFaint();
       return;
     }
     st.turns += 1;
@@ -805,7 +1037,7 @@ export function BattleView(props: Props) {
     const forced = st.forcedSwitch;
     audio.confirm();
     st.forcedSwitch = false;
-    st.playerStages = { atk: 0, def: 0, spd: 0 };
+    st.playerStages = freshStages();
     st.counterTurnsLeft = 0;
 
     if (forced) {
@@ -830,7 +1062,7 @@ export function BattleView(props: Props) {
 
     if (st.switchMomentum) {
       st.switchMomentum = false;
-      st.playerStages = { atk: 0, def: 0, spd: 1 };
+      st.playerStages = { ...freshStages(), spd: 1 };
       await say(`Go! ${speciesOf(target).name}! Fast-Switch Momentum!`, 800);
       await say(`No free hit for the foe, and ${speciesOf(target).name}'s speed rose!`, 950);
       st.turns += 1;
@@ -849,7 +1081,7 @@ export function BattleView(props: Props) {
     if (st.bag[itemId] <= 0) return;
     const me = st.party[st.activeIndex];
 
-    if (itemId === 'orb') {
+    if (isBallItem(itemId)) {
       if (st.setup.kind === 'trainer') {
         audio.cancel();
         st.notice = 'You cannot catch another trainer\'s Pokémon!';
@@ -859,7 +1091,7 @@ export function BattleView(props: Props) {
         force();
         return;
       }
-      await throwOrb();
+      await throwOrb(itemId);
       return;
     }
 
@@ -916,35 +1148,41 @@ export function BattleView(props: Props) {
     await enemyFreeHit();
   };
 
-  const throwOrb = async (): Promise<void> => {
+  const throwOrb = async (ballId: ItemId): Promise<void> => {
     const st = b();
     const foe = st.opp[st.oppIndex];
     const sp = speciesOf(foe);
-    if (st.bag.orb <= 0) return;
+    const ballItem = ITEMS[ballId];
+    if (!isBallItem(ballId) || st.bag[ballId] <= 0) return;
     st.phase = 'busy';
     st.busy = true;
-    st.bag.orb -= 1;
+    st.bag[ballId] -= 1;
     force();
     audio.orbThrow();
-    await say('You threw a Poké Ball!', 560);
+    // "a Poké Ball" and "a Great Ball", but "an Ultra Ball".
+    const article = /^[aeiou]/i.test(ballItem.name) ? 'an' : 'a';
+    await say(`You threw ${article} ${ballItem.name}!`, 560);
 
-    const hpFactor = 1 - 0.65 * (foe.hp / Math.max(1, foe.maxHp));
-    const chance = clamp(sp.catchRate * hpFactor, 0.06, 0.95);
-    const success = Math.random() < chance;
+    // A Great Ball catches 1.5 times as often as a Poké Ball, and an Ultra Ball twice as often.
+    const chance = catchChance(sp.catchRate, foe.hp, foe.maxHp, foe.status, ballId);
+    const roll = Math.random();
+    const success = roll < chance;
+    // A strong roll makes the Ball wobble longer before it locks (4 or 5 shakes).
+    // A failed catch spends one more roll on its shake count; a successful one does not.
+    const shakes = catchShakeCount(success, roll, chance, success ? 0 : Math.random());
     const createdAt = now();
-    const shakes = success ? 3 : Math.floor(Math.random() * 3);
-    st.fx.ball = { createdAt, shakes, success };
+    st.fx.ball = { createdAt, shakes, success, item: ballId };
     force();
 
-    await waitUntil(createdAt + 640);
+    await waitUntil(createdAt + BALL_SHAKE_START - 10);
     for (let i = 0; i < shakes; i += 1) {
       audio.catchShake();
-      await waitUntil(createdAt + 650 + (i + 1) * 270 - 12);
+      await waitUntil(createdAt + ballShakeAt(i + 1) - 12);
     }
-    await waitUntil(createdAt + 1480);
+    // A successful Ball locks after its last wobble; a failed one always pops at BALL_BREAK_AT.
+    await waitUntil(createdAt + (success ? ballLockAt(shakes) : BALL_BREAK_AT + 40));
 
     if (success) {
-      st.fx.ball = { ...st.fx.ball, createdAt, shakes, success: true };
       audio.catchSuccess();
       st.caught.add(sp.id);
       st.caughtSpecies = sp.id;
@@ -1006,7 +1244,7 @@ export function BattleView(props: Props) {
     return findUsableMoves(st.party[st.activeIndex]);
   };
 
-  const moveGrid = (dir: 'up' | 'down' | 'left' | 'right', key: 'menu' | 'moves' | 'party', cols: number, total: number) => {
+  const moveGrid = (dir: 'up' | 'down' | 'left' | 'right', key: 'menu' | 'moves' | 'party' | 'bag', cols: number, total: number) => {
     if (total <= 0) return;
     let i = focusRef.current[key];
     if (dir === 'left') i = i % cols === 0 ? i : i - 1;
@@ -1017,17 +1255,6 @@ export function BattleView(props: Props) {
     focusRef.current = { ...focusRef.current, [key]: i };
     setFocus({ ...focusRef.current });
     if (key === 'menu') audio.ui();
-  };
-
-  const changeBagFocus = (delta: number) => {
-    const next = clamp(focusRef.current.bag + delta, 0, ITEM_ORDER.length - 1);
-    if (next === focusRef.current.bag) return;
-    focusRef.current = { ...focusRef.current, bag: next };
-    setFocus({ ...focusRef.current });
-    const st = b();
-    st.bagHover = ITEM_ORDER[next];
-    audio.ui();
-    force();
   };
 
   const setMenuFocus = (i: number) => {
@@ -1162,9 +1389,19 @@ export function BattleView(props: Props) {
     }
     if (st.phase === 'bag') {
       e.preventDefault();
-      if (isUp || isLeft) changeBagFocus(-1);
-      else if (isDown || isRight) changeBagFocus(1);
-      else if (isConfirm) {
+      const dir = isUp ? 'up' : isDown ? 'down' : isLeft ? 'left' : isRight ? 'right' : null;
+      if (dir) {
+        // The bag is a two-column grid: left/right move one item, up/down move one row.
+        const before = focusRef.current.bag;
+        moveGrid(dir, 'bag', 2, ITEM_ORDER.length);
+        if (focusRef.current.bag !== before) {
+          st.bagHover = ITEM_ORDER[focusRef.current.bag];
+          audio.ui();
+          force();
+        }
+        return;
+      }
+      if (isConfirm) {
         const itemId = ITEM_ORDER[clamp(focusRef.current.bag, 0, ITEM_ORDER.length - 1)];
         audio.ui();
         if (b().bag[itemId] > 0) void useItem(itemId);
@@ -1248,7 +1485,8 @@ export function BattleView(props: Props) {
       let hideEnemy = foe.hp <= 0;
       if (ball) {
         const bt = t - ball.createdAt;
-        if (bt >= 460 && (ball.success || bt < 1470)) hideEnemy = true;
+        // The target vanishes into the Ball at launch and only comes back if the Ball breaks open.
+        if (bt >= BALL_FLIGHT_MS && (ball.success || bt < BALL_BREAK_AT + 30)) hideEnemy = true;
       }
       if (!hideEnemy) {
         const age = t - fx.enemyHitAt;
@@ -1268,7 +1506,12 @@ export function BattleView(props: Props) {
       // Ally sprite (with Counter Shield ring while active).
       if (me.hp > 0) {
         const age = t - fx.playerHitAt;
-        const flash = age >= 0 && age < 150;
+        // Mid-battle evolution: the sprite pulses white and grows while the fanfare plays.
+        const evolveAge = t - fx.evolveAt;
+        const evolving = evolveAge >= 0 && evolveAge < EVOLVE_MS;
+        const evolvePulse = evolving && Math.floor(evolveAge / EVOLVE_PULSE_MS) % 2 === 0;
+        const grow = evolving ? 1 + 0.22 * (evolveAge / EVOLVE_MS) : 1;
+        const flash = (age >= 0 && age < 150) || evolvePulse;
         const shake = age >= 0 && age < 280 ? Math.sin(age / 22) * 6 * (1 - age / 280) : 0;
         const lungeAge = t - fx.playerLungeAt;
         const lunge = lungeAge >= 0 && lungeAge < 190 ? Math.sin((lungeAge / 190) * Math.PI) : 0;
@@ -1276,6 +1519,13 @@ export function BattleView(props: Props) {
         const scale = speciesOf(me).evolvesTo ? 8 : 7;
         const ax = 122 - slide + shake + lunge * 30;
         const ay = 234 - lunge * 18 + (speciesOf(me).evolvesTo ? 6 : 0);
+        if (evolving) {
+          const glow = 1 - evolveAge / EVOLVE_MS;
+          ctx.fillStyle = `rgba(255, 250, 220, ${0.45 * glow})`;
+          ctx.beginPath();
+          ctx.ellipse(ax, ay - 34, 46 + 10 * (1 - glow), 48 + 8 * (1 - glow), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
         if (st.counterTurnsLeft > 0) {
           const spin = t / 240;
           ctx.save();
@@ -1292,43 +1542,45 @@ export function BattleView(props: Props) {
           ctx.restore();
         }
         // FireRed back sprite for the player's Pokémon.
-        if (!drawMon(ctx, me.speciesId, 'back', ax, ay, 2, { flash, shadow: true })) {
-          drawCreature(ctx, me.speciesId, ax, ay, scale, { flash, flip: true, shadow: true });
+        if (!drawMon(ctx, me.speciesId, 'back', ax, ay, 2 * grow, { flash, shadow: true })) {
+          drawCreature(ctx, me.speciesId, ax, ay, scale * grow, { flash, flip: true, shadow: true });
         }
       }
 
-      // Poké Ball flight and wobble.
+      // Poké Ball flight and wobble. A long catch (4 or 5 shakes) keeps the Ball on screen longer.
       if (ball) {
         const bt = t - ball.createdAt;
-        if (bt >= 0 && bt < 1500) {
-          if (bt < 460) {
-            const p = bt / 460;
+        const ballShownUntil = ball.success ? ballLockAt(ball.shakes) + 20 : BALL_BREAK_AT + 60;
+        if (bt >= 0 && bt < ballShownUntil) {
+          if (bt < BALL_FLIGHT_MS) {
+            const p = bt / BALL_FLIGHT_MS;
             const x = 76 + (335 - 76) * p;
             const y = 204 + (124 - 204) * p - Math.sin(p * Math.PI) * 86;
             ctx.fillStyle = 'rgba(255, 246, 210, 0.35)';
             ctx.beginPath();
             ctx.arc(x - 6, y + 4, 12, 0, Math.PI * 2);
             ctx.fill();
-            if (!drawItemIcon(ctx, 'orb', x, y, 24, p * 9)) drawPokeball(ctx, x, y, 10, p * 9);
+            if (!drawItemIcon(ctx, ball.item, x, y, 24, p * 9)) drawPokeball(ctx, x, y, 10, p * 9, ball.item);
           } else {
-            const wobbleAt = [650, 920, 1190];
             let rot = 0;
             for (let i = 0; i < ball.shakes; i += 1) {
-              const st0 = wobbleAt[i];
-              if (bt >= st0 && bt < st0 + 230) {
-                rot = Math.sin(((bt - st0) / 230) * Math.PI * 2) * 0.5;
+              const st0 = ballShakeAt(i);
+              if (bt >= st0 && bt < st0 + BALL_SHAKE_LEN) {
+                rot = Math.sin(((bt - st0) / BALL_SHAKE_LEN) * Math.PI * 2) * 0.5;
               }
             }
-            if (!ball.success && bt > 1440) {
-              const p = clamp((bt - 1440) / 40, 0, 1);
+            if (!ball.success && bt > BALL_BREAK_AT) {
+              const p = clamp((bt - BALL_BREAK_AT) / 40, 0, 1);
               ctx.fillStyle = `rgba(255, 246, 210, ${1 - p})`;
               ctx.beginPath();
               ctx.arc(335, 126, 18 + p * 26, 0, Math.PI * 2);
               ctx.fill();
             } else {
-              if (!drawItemIcon(ctx, 'orb', 335, 130, 26, rot)) drawPokeball(ctx, 335, 130, 11, rot);
-              if (ball.success && bt >= 1200) {
-                const sp = clamp((bt - 1200) / 280, 0, 1);
+              if (!drawItemIcon(ctx, ball.item, 335, 130, 26, rot)) drawPokeball(ctx, 335, 130, 11, rot, ball.item);
+              // Sparkles start right after the last wobble of a successful catch.
+              const sparkleAt = ballShakeAt(Math.max(0, ball.shakes - 1)) + 10;
+              if (ball.success && bt >= sparkleAt) {
+                const sp = clamp((bt - sparkleAt) / 280, 0, 1);
                 ctx.strokeStyle = `rgba(255, 228, 120, ${1 - sp})`;
                 ctx.lineWidth = 2;
                 for (let i = 0; i < 8; i += 1) {
@@ -1377,6 +1629,29 @@ export function BattleView(props: Props) {
   // Chips show only what is still active: Horn aim lasts the battle, the shield has turns, momentum lasts until the switch.
   const tacticUsedLabel = st.tacticUsed === 'horn' ? 'HORN AIM' : st.switchMomentum ? 'MOMENTUM' : null;
 
+  const statusBadge = (c: Creature) =>
+    c.status ? (
+      <span className={`status-badge is-${c.status}`} title={STATUS_NAME[c.status]}>
+        {STATUS_TAG[c.status]}
+      </span>
+    ) : null;
+
+  // Chips for the accuracy and evasion stages while they are not zero, e.g. ACC-1 or EVA+2.
+  const stageBadges = (stages: Stages) =>
+    ([['ACC', 'accuracy', stages.acc], ['EVA', 'evasion', stages.eva]] as const).map(([tag, name, value]) =>
+      value === 0 ? null : (
+        <span
+          key={tag}
+          className={`status-badge stage-badge ${value > 0 ? 'is-stage-up' : 'is-stage-down'}`}
+          title={`${name} ${value > 0 ? 'raised' : 'lowered'} (${value > 0 ? '+' : ''}${value})`}
+        >
+          {tag}
+          {value > 0 ? '+' : ''}
+          {value}
+        </span>
+      ),
+    );
+
   const menuLabels = ['FIGHT', 'BAG', 'POKéMON', 'RUN'];
   const options = props.options;
   const splitOn = options.physicalSpecialSplit;
@@ -1390,7 +1665,11 @@ export function BattleView(props: Props) {
         <div className="battle-plate enemy-plate">
           <div className="plate-head">
             <span className="plate-name">{foeSpecies.name}</span>
-            <span className="plate-level">Lv{foe.level}</span>
+            <span className="plate-right">
+              {stageBadges(st.oppStages)}
+              {statusBadge(foe)}
+              <span className="plate-level">Lv{foe.level}</span>
+            </span>
           </div>
           <div className="hp-row">
             <span className="hp-label">HP</span>
@@ -1421,7 +1700,11 @@ export function BattleView(props: Props) {
           <div className="battle-plate ally-plate">
             <div className="plate-head">
               <span className="plate-name">{mySpecies.name}</span>
-              <span className="plate-level">Lv{me.level}</span>
+              <span className="plate-right">
+                {stageBadges(st.playerStages)}
+                {statusBadge(me)}
+                <span className="plate-level">Lv{me.level}</span>
+              </span>
             </div>
             <div className="hp-row">
               <span className="hp-label">HP</span>
@@ -1525,7 +1808,12 @@ export function BattleView(props: Props) {
                       <span className="info-stat">{curMove.category === 'special' ? 'SPECIAL' : 'PHYSICAL'}</span>
                     )}
                     <span className="info-stat">PWR {curMove.power > 0 ? curMove.power : '—'}</span>
-                    <span className="info-stat">ACC {curMove.accuracy}</span>
+                    <span className="info-stat">
+                      ACC{' '}
+                      {curMove.effect?.target === 'self' || curMove.alwaysHit
+                        ? '—'
+                        : Math.round(moveHitChance(curMove.accuracy, st.playerStages.acc, st.oppStages.eva))}
+                    </span>
                     {st.tacticUsed === 'horn' && curMove.type === 'Electric' && (
                       <span className="info-stat info-tactic">HORN AIM +</span>
                     )}
@@ -1651,6 +1939,7 @@ export function BattleView(props: Props) {
                         <span className="type-chip" style={{ background: elementColor(sp.element) }}>{sp.element}</span>
                         {i === st.activeIndex && <span className="active-chip">ON FIELD</span>}
                         <span className="bond-chip">♥ {bondOf(c)}</span>
+                        {c.hp > 0 && statusBadge(c)}
                         {c.hp <= 0 && <span className="status-chip">FAINTED</span>}
                       </span>
                       <span className="hp-track small">

@@ -2,6 +2,7 @@ export type Element =
   | 'Normal'
   | 'Fire'
   | 'Water'
+  | 'Ice'
   | 'Electric'
   | 'Grass'
   | 'Flying'
@@ -17,15 +18,26 @@ export type Element =
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 
-export type ItemId = 'orb' | 'potion' | 'superpotion' | 'revive';
+/** The three kinds of Ball that can be thrown in a wild battle. */
+export type BallKind = 'orb' | 'greatball' | 'ultraball';
+
+export type ItemId = BallKind | 'potion' | 'superpotion' | 'revive';
 
 export type Bag = Record<ItemId, number>;
 
+/** Major status conditions. A Pokémon can have only one at a time. */
+export type StatusCondition = 'paralysis' | 'poison' | 'burn' | 'sleep' | 'freeze';
+
 export interface MoveEffect {
-  kind: 'atk' | 'def' | 'spd' | 'heal' | 'drain';
+  /** The five stage kinds match the keys of Stages. 'heal', 'drain' and 'status' are handled separately. */
+  kind: 'atk' | 'def' | 'spd' | 'acc' | 'eva' | 'heal' | 'drain' | 'status';
   target: 'self' | 'foe';
   stages?: number;
   amount?: number;
+  /** Status condition to inflict when kind is 'status'. */
+  status?: StatusCondition;
+  /** Percent chance for a damaging move's secondary effect. Damaging moves must set it; status moves ignore it. */
+  chance?: number;
 }
 
 export interface MoveDef {
@@ -40,6 +52,8 @@ export interface MoveDef {
   effect?: MoveEffect;
   /** Gen 4+ move category. Damaging moves are physical unless marked special. */
   category?: 'physical' | 'special';
+  /** Moves like Swift always hit, even when the user's accuracy is low or the foe's evasion is high. */
+  alwaysHit?: boolean;
 }
 
 export interface LearnEntry {
@@ -83,6 +97,10 @@ export interface Stages {
   atk: number;
   def: number;
   spd: number;
+  /** Accuracy stage: raises the user's own hit chance. */
+  acc: number;
+  /** Evasion stage: lowers the foe's hit chance against the user. */
+  eva: number;
 }
 
 export interface Creature {
@@ -107,6 +125,8 @@ export interface Creature {
   evs?: StatSpread;
   /** Partner bond, 0-100. Grows through battles, Gym wins, and healing. */
   bond?: number;
+  /** Major status condition. Absent when healthy; a Pokémon Center heal or a faint clears it. */
+  status?: StatusCondition;
 }
 
 export interface EquippedGear {

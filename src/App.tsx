@@ -67,7 +67,7 @@ export default function App() {
       dir: START_POSITION.dir,
       party: [partner],
       box: [],
-      bag: { orb: 5, potion: 3, superpotion: 0, revive: 0 },
+      bag: { orb: 5, greatball: 0, ultraball: 0, potion: 3, superpotion: 0, revive: 0 },
       coins: 750,
       flags: { visited_pallet: true },
       seen: ['pikachu'],

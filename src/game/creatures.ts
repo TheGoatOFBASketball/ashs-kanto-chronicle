@@ -6,6 +6,7 @@
  * each species palette. Shared templates are reused with new palettes and
  * evolution extras.
  */
+import type { BallKind } from './types';
 
 export type Extras = Array<[number, number, number, number, string]>;
 
@@ -543,7 +544,7 @@ export function drawCreature(
   ctx.restore();
 }
 
-export function drawPokeball(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, wobble = 0): void {
+export function drawPokeball(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, wobble = 0, kind: BallKind = 'orb'): void {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(wobble);
@@ -555,11 +556,18 @@ export function drawPokeball(ctx: CanvasRenderingContext2D, cx: number, cy: numb
   ctx.beginPath();
   ctx.arc(0, 0, r + 2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#f2543d';
+  // Top half: orange for a Poké Ball, blue with red stripes for a Great Ball, black with yellow marks for an Ultra Ball.
+  ctx.fillStyle = kind === 'greatball' ? '#3f8ee8' : kind === 'ultraball' ? '#33334a' : '#f2543d';
   ctx.beginPath();
   ctx.arc(0, 0, r, Math.PI, 0);
   ctx.closePath();
   ctx.fill();
+  if (kind !== 'orb') {
+    ctx.fillStyle = kind === 'greatball' ? '#ec5444' : '#f2c63a';
+    ctx.fillRect(-r, -r * 0.62, r * 0.34, r * 0.62);
+    ctx.fillRect(r * 0.66, -r * 0.62, r * 0.34, r * 0.62);
+    if (kind === 'ultraball') ctx.fillRect(-r, -r * 0.42, r * 2, r * 0.26);
+  }
   ctx.fillStyle = '#fff6df';
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI);
