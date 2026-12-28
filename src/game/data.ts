@@ -34,8 +34,6 @@ export const ELEMENT_COLORS: Record<Element, string> = {
   Fighting: '#c03028',
   Dragon: '#7038f8',
   Fairy: '#ee99ac',
-  Dark: '#705848',
-  Steel: '#b8b8d0',
 };
 
 export const ELEMENT_SOFT: Record<Element, string> = {
@@ -55,13 +53,11 @@ export const ELEMENT_SOFT: Record<Element, string> = {
   Fighting: '#f6d6d2',
   Dragon: '#e2d8ff',
   Fairy: '#ffe3ea',
-  Dark: '#e2d8d2',
-  Steel: '#e4e6f0',
 };
 
 export const TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>>>> = {
   Normal: { Rock: 0.5, Ghost: 0 },
-  Fire: { Grass: 2, Bug: 2, Ice: 2, Fire: 0.5, Water: 0.5, Rock: 0.5, Dragon: 0.5, Steel: 2 },
+  Fire: { Grass: 2, Bug: 2, Ice: 2, Fire: 0.5, Water: 0.5, Rock: 0.5, Dragon: 0.5 },
   Water: { Fire: 2, Ground: 2, Rock: 2, Ice: 0.5, Water: 0.5, Grass: 0.5, Dragon: 0.5 },
   Ice: { Fire: 0.5, Water: 0.5, Grass: 2, Ice: 0.5, Ground: 2, Flying: 2, Dragon: 2 },
   Electric: { Water: 2, Flying: 2, Electric: 0.5, Grass: 0.5, Dragon: 0.5, Ground: 0 },
@@ -71,17 +67,15 @@ export const TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>
   Poison: { Grass: 2, Poison: 0.5, Ground: 0.5, Rock: 0.5, Ghost: 0.5 },
   Rock: { Fire: 2, Flying: 2, Bug: 2, Ice: 2, Fighting: 0.5, Ground: 0.5 },
   Ground: { Fire: 2, Electric: 2, Poison: 2, Rock: 2, Grass: 0.5, Bug: 0.5, Flying: 0 },
-  Psychic: { Fighting: 2, Poison: 2, Psychic: 0.5, Dark: 0, Steel: 0.5 },
-  Ghost: { Psychic: 2, Ghost: 2, Normal: 0, Dark: 0.5, Steel: 0.5 },
-  Fighting: { Normal: 2, Rock: 2, Ice: 2, Poison: 0.5, Flying: 0.5, Psychic: 0.5, Bug: 0.5, Ghost: 0, Dark: 2, Steel: 2, Fairy: 0.5 },
+  Psychic: { Fighting: 2, Poison: 2, Psychic: 0.5 },
+  Ghost: { Psychic: 2, Ghost: 2, Normal: 0 },
+  Fighting: { Normal: 2, Rock: 2, Ice: 2, Poison: 0.5, Flying: 0.5, Psychic: 0.5, Bug: 0.5, Ghost: 0 },
   Dragon: { Dragon: 2, Fire: 0.5, Water: 0.5, Electric: 0.5, Grass: 0.5 },
-  Dark: { Psychic: 2, Ghost: 2, Fighting: 0.5, Dark: 0.5, Fairy: 0.5 },
-  Steel: { Fire: 0.5, Water: 0.5, Electric: 0.5, Ice: 2, Rock: 2, Steel: 0.5, Fairy: 2 },
 };
 
 /** Extra matchups that apply when the "Fairy matchups" option is on (Gen 6+ chart). */
 export const FAIRY_TYPE_CHART: Partial<Record<Element, Partial<Record<Element, number>>>> = {
-  Fairy: { Fighting: 2, Dragon: 2, Dark: 2, Fire: 0.5, Poison: 0.5, Steel: 0.5 },
+  Fairy: { Fighting: 2, Dragon: 2, Fire: 0.5, Poison: 0.5 },
   Fighting: { Fairy: 0.5 },
   Bug: { Fairy: 0.5 },
   Dragon: { Fairy: 0 },
@@ -117,18 +111,13 @@ export const MOVES: Record<string, MoveDef> = {
   mega_punch: mv('mega_punch', 'Mega Punch', 'Normal', 80, 85, 10, 'A heavy, winding punch.'),
   mega_kick: mv('mega_kick', 'Mega Kick', 'Normal', 110, 75, 5, 'A powerful kick with a long wind-up.'),
   horn_attack: mv('horn_attack', 'Horn Attack', 'Normal', 65, 100, 15, 'Jabs the foe with a sharp horn.'),
-  iron_tail: mv('iron_tail', 'Iron Tail', 'Steel', 100, 75, 15, 'Slams the foe with a tail as hard as steel.'),
-  metal_claw: mv('metal_claw', 'Metal Claw', 'Steel', 50, 95, 35, 'Rakes the foe with steel-hard claws. May raise attack.', { effect: { kind: 'atk', target: 'self', stages: 1, chance: 10 } }),
-  iron_head: mv('iron_head', 'Iron Head', 'Steel', 80, 100, 15, 'Slams the foe with a head as hard as iron.'),
-  flash_cannon: mv('flash_cannon', 'Flash Cannon', 'Steel', 80, 100, 10, 'Fires a blast of light that may lower defense.', { effect: { kind: 'def', target: 'foe', stages: 1, chance: 10 } }),
-  crunch: mv('crunch', 'Crunch', 'Dark', 80, 100, 15, 'Crunches with sharp fangs that may lower defense.', { effect: { kind: 'def', target: 'foe', stages: 1, chance: 20 } }),
-  dark_pulse: mv('dark_pulse', 'Dark Pulse', 'Dark', 80, 100, 15, 'Looses a horrible aura that may make the foe flinch.', { flinch: 20 }),
+  iron_tail: mv('iron_tail', 'Iron Tail', 'Normal', 100, 75, 15, 'Slams the foe with a tail as hard as steel.'),
   swift: mv('swift', 'Swift', 'Normal', 60, 100, 20, 'Sprays star-shaped rays that never miss.', { alwaysHit: true }),
   growl: mv('growl', 'Growl', 'Normal', 0, 100, 25, 'A cute growl that lowers the foe\'s attack.', { effect: { kind: 'atk', target: 'foe', stages: 1 } }),
   leer: mv('leer', 'Leer', 'Normal', 0, 100, 20, 'A fierce stare that lowers the foe\'s defense.', { effect: { kind: 'def', target: 'foe', stages: 1 } }),
   tail_whip: mv('tail_whip', 'Tail Whip', 'Normal', 0, 100, 20, 'Wags the tail to lower the foe\'s defense.', { effect: { kind: 'def', target: 'foe', stages: 1 } }),
   harden: mv('harden', 'Harden', 'Normal', 0, 100, 20, 'Tenses the body to raise defense.', { effect: { kind: 'def', target: 'self', stages: 1 } }),
-  focus_energy: mv('focus_energy', 'Focus Energy', 'Normal', 0, 100, 15, 'Pumps up and sharpens focus. Raises the critical-hit ratio.', { effect: { kind: 'focus', target: 'self' } }),
+  focus_energy: mv('focus_energy', 'Focus Energy', 'Normal', 0, 100, 15, 'Takes a deep breath and raises attack.', { effect: { kind: 'atk', target: 'self', stages: 1 } }),
   agility: mv('agility', 'Agility', 'Normal', 0, 100, 15, 'Relaxes the body and sharply raises speed.', { effect: { kind: 'spd', target: 'self', stages: 2 } }),
   recover: mv('recover', 'Recover', 'Normal', 0, 100, 8, 'Rests for a moment and restores half of max HP.', { effect: { kind: 'heal', target: 'self', amount: 0.5 } }),
   double_team: mv('double_team', 'Double Team', 'Normal', 0, 100, 15, 'Moves fast to raise evasion and make the foe\'s moves harder to land.', { effect: { kind: 'eva', target: 'self', stages: 1 } }),
@@ -149,7 +138,6 @@ export const MOVES: Record<string, MoveDef> = {
   bubble_beam: mv('bubble_beam', 'Bubble Beam', 'Water', 65, 100, 20, 'A strong stream of bubbles.'),
   water_pulse: mv('water_pulse', 'Water Pulse', 'Water', 60, 100, 20, 'A pulsing blast of water.'),
   surf: mv('surf', 'Surf', 'Water', 90, 100, 15, 'A giant wave crashes down on the foe.'),
-  volt_tackle: mv('volt_tackle', 'Volt Tackle', 'Electric', 120, 100, 15, 'Pikachu\'s signature electrified tackle. It may paralyze and hurts the user a little.', { recoil: 0.25, effect: { kind: 'status', target: 'foe', status: 'paralysis', chance: 10 } }),
   hydro_pump: mv('hydro_pump', 'Hydro Pump', 'Water', 110, 80, 5, 'A huge blast of water under high pressure.'),
   withdraw: mv('withdraw', 'Withdraw', 'Water', 0, 100, 15, 'Pulls into its shell to raise defense.', { effect: { kind: 'def', target: 'self', stages: 1 } }),
 
@@ -183,7 +171,6 @@ export const MOVES: Record<string, MoveDef> = {
   aerial_ace: mv('aerial_ace', 'Aerial Ace', 'Flying', 60, 100, 20, 'A swift cut that never misses.', { alwaysHit: true }),
   drill_peck: mv('drill_peck', 'Drill Peck', 'Flying', 80, 100, 20, 'Twists the beak like a drill.'),
   sky_attack: mv('sky_attack', 'Sky Attack', 'Flying', 110, 85, 5, 'Dives from high above in a blaze of light after a turn of charging.', { charge: 'is glowing brightly!' }),
-  fly: mv('fly', 'Fly', 'Flying', 90, 95, 15, 'Soars high and dives onto the foe. Also a partner field move in Yellow Enhanced.'),
 
   /* Bug */
   string_shot: mv('string_shot', 'String Shot', 'Bug', 0, 95, 30, 'Wraps the foe in silk and sharply lowers speed.', { effect: { kind: 'spd', target: 'foe', stages: 2 } }),
@@ -255,7 +242,6 @@ export const MOVES: Record<string, MoveDef> = {
 /** Damaging moves that use Special Attack and Special Defense when the modern move split is on. */
 const SPECIAL_MOVES = [
   'swift',
-  'flash_cannon', 'dark_pulse',
   'ember', 'flamethrower', 'fire_blast',
   'bubble', 'water_gun', 'bubble_beam', 'water_pulse', 'surf', 'hydro_pump',
   'ice_beam',
@@ -372,10 +358,10 @@ export const SPECIES_LIST: SpeciesDef[] = [
     [[1, 'poison_sting'], [1, 'leer'], [6, 'bite'], [10, 'acid'], [14, 'sludge'], [18, 'poison_jab'], [22, 'sludge_bomb']],
     'A purple snake that moves without a sound.', 'It can unhinge its jaw to swallow big meals. Team Rocket often uses it.', [520, 800], 'arbok', 16),
   sp('arbok', 24, 'Arbok', 'Poison', undefined, [60, 85, 69, 80], 0.3, 157, '11\'06"', '143 lb',
-    [[1, 'poison_sting'], [1, 'leer'], [1, 'bite'], [10, 'acid'], [14, 'sludge'], [18, 'poison_jab'], [22, 'sludge_bomb'], [24, 'crunch'], [26, 'iron_tail']],
+    [[1, 'poison_sting'], [1, 'leer'], [1, 'bite'], [10, 'acid'], [14, 'sludge'], [18, 'poison_jab'], [22, 'sludge_bomb'], [26, 'iron_tail']],
     'A cobra with a pattern on its hood that terrifies foes.', 'It can flatten its hood to warn intruders. It is fast and very dangerous.', [460, 780]),
   sp('pikachu', 25, 'Pikachu', 'Electric', undefined, [35, 55, 40, 90], 0.5, 82, '1\'04"', '13 lb',
-    [[1, 'thunder_shock'], [1, 'growl'], [1, 'tail_whip'], [4, 'quick_attack'], [8, 'spark'], [10, 'thunder_wave'], [12, 'volt_tackle'], [14, 'thunderbolt'], [16, 'surf'], [18, 'iron_tail'], [20, 'fly'], [22, 'thunder']],
+    [[1, 'thunder_shock'], [1, 'growl'], [1, 'tail_whip'], [4, 'quick_attack'], [8, 'spark'], [10, 'thunder_wave'], [12, 'double_team'], [14, 'thunderbolt'], [18, 'iron_tail'], [22, 'thunder']],
     'An Electric mouse with a stubborn streak and a heart bigger than its cheeks.', 'It stores static in its red cheeks. It only warms up to a trainer who never gives up on it.', [700, 1100]),
   sp('raichu', 26, 'Raichu', 'Electric', undefined, [60, 90, 55, 110], 0.3, 180, '2\'07"', '66 lb',
     [[1, 'thunder_shock'], [1, 'quick_attack'], [1, 'spark'], [10, 'thunder_wave'], [14, 'thunderbolt'], [16, 'double_team'], [18, 'iron_tail'], [22, 'thunder']],
@@ -405,31 +391,31 @@ export const SPECIES_LIST: SpeciesDef[] = [
     [[1, 'bite'], [1, 'ember'], [6, 'fire_fang'], [10, 'flame_wheel'], [14, 'take_down'], [16, 'will_o_wisp'], [18, 'flamethrower'], [22, 'fire_blast']],
     'A brave puppy that barks at anything stronger than itself.', 'It is loyal to a fault. It will guard its partner\'s home day and night.', [480, 760], 'arcanine', 20),
   sp('arcanine', 59, 'Arcanine', 'Fire', undefined, [90, 110, 80, 95], 0.25, 194, '6\'03"', '342 lb',
-    [[1, 'bite'], [1, 'ember'], [1, 'fire_fang'], [10, 'flame_wheel'], [14, 'take_down'], [18, 'flamethrower'], [22, 'fire_blast'], [24, 'crunch'], [26, 'dragon_breath']],
+    [[1, 'bite'], [1, 'ember'], [1, 'fire_fang'], [10, 'flame_wheel'], [14, 'take_down'], [18, 'flamethrower'], [22, 'fire_blast'], [24, 'will_o_wisp'], [26, 'dragon_breath']],
     'A legendary fire hound with a proud mane.', 'It is fast and strong. A single roar can make the air shimmer with heat.', [460, 740]),
   sp('abra', 63, 'Abra', 'Psychic', undefined, [25, 20, 15, 90], 0.6, 62, '2\'11"', '43 lb',
     [[1, 'confusion'], [1, 'meditate'], [8, 'psybeam'], [14, 'swift'], [18, 'psychic'], [22, 'recover']],
     'A shy psychic who sleeps most of the day.', 'It can sense danger before it arrives. When it wakes, it can bend spoons with a thought.', [540, 820], 'alakazam', 16),
   sp('alakazam', 65, 'Alakazam', 'Psychic', undefined, [55, 50, 45, 120], 0.25, 186, '4\'11"', '106 lb',
-    [[1, 'confusion'], [1, 'meditate'], [1, 'psybeam'], [14, 'swift'], [18, 'psychic'], [22, 'recover'], [24, 'dark_pulse'], [26, 'barrier'], [28, 'flash_cannon']],
+    [[1, 'confusion'], [1, 'meditate'], [1, 'psybeam'], [14, 'swift'], [18, 'psychic'], [22, 'recover'], [26, 'barrier']],
     'A brilliant psychic with a very high IQ.', 'Its brain never stops growing. It remembers everything that happens around it.', [500, 800]),
   sp('machop', 66, 'Machop', 'Fighting', undefined, [70, 80, 50, 35], 0.65, 61, '2\'07"', '43 lb',
     [[1, 'low_kick'], [1, 'leer'], [4, 'karate_chop'], [8, 'focus_energy'], [10, 'mach_punch'], [13, 'brick_break'], [17, 'seismic_toss'], [21, 'cross_chop']],
     'A small fighter who trains by lifting boulders.', 'It never skips training. It grows stronger with every battle.', [520, 760], 'machoke', 16),
   sp('machoke', 67, 'Machoke', 'Fighting', undefined, [80, 100, 70, 45], 0.35, 142, '4\'11"', '155 lb',
-    [[1, 'low_kick'], [1, 'leer'], [1, 'karate_chop'], [8, 'focus_energy'], [10, 'mach_punch'], [13, 'brick_break'], [16, 'metal_claw'], [17, 'seismic_toss'], [21, 'cross_chop'], [24, 'bulk_up']],
+    [[1, 'low_kick'], [1, 'leer'], [1, 'karate_chop'], [8, 'focus_energy'], [10, 'mach_punch'], [13, 'brick_break'], [17, 'seismic_toss'], [21, 'cross_chop'], [24, 'bulk_up']],
     'A muscular fighter that wears a power belt.', 'It can lift a truck with one arm. It loves a fair fight.', [480, 740]),
   sp('geodude', 74, 'Geodude', 'Rock', 'Ground', [40, 80, 100, 20], 0.65, 60, '1\'04"', '44 lb',
     [[1, 'tackle'], [1, 'harden'], [5, 'rock_throw'], [8, 'mud_slap'], [11, 'rock_tomb'], [14, 'magnitude'], [17, 'rock_slide'], [20, 'earthquake']],
     'A rock with two strong arms that clings to mountain paths.', 'It looks like a stone, so travellers often trip over it. It is friendly when you get to know it.', [180, 320], 'graveler', 18),
   sp('graveler', 75, 'Graveler', 'Rock', 'Ground', [55, 95, 115, 35], 0.35, 137, '3\'03"', '232 lb',
-    [[1, 'tackle'], [1, 'harden'], [1, 'rock_throw'], [8, 'mud_slap'], [11, 'rock_tomb'], [14, 'magnitude'], [16, 'iron_head'], [17, 'rock_slide'], [20, 'earthquake']],
+    [[1, 'tackle'], [1, 'harden'], [1, 'rock_throw'], [8, 'mud_slap'], [11, 'rock_tomb'], [14, 'magnitude'], [17, 'rock_slide'], [20, 'earthquake']],
     'A rolling boulder with powerful stone fists.', 'It rolls down hills with a roar. Nothing gets in its way.', [160, 300]),
   sp('ponyta', 77, 'Ponyta', 'Fire', undefined, [50, 85, 55, 90], 0.65, 82, '3\'03"', '66 lb',
     [[1, 'tackle'], [1, 'growl'], [5, 'ember'], [9, 'fire_fang'], [13, 'flame_wheel'], [17, 'take_down'], [19, 'will_o_wisp'], [21, 'flamethrower'], [25, 'fire_blast']],
     'A horse with a fiery mane and swift hooves.', 'It runs fast enough to chase a speeding car. Its flames do not burn those it trusts.', [500, 780]),
   sp('magnemite', 81, 'Magnemite', 'Electric', undefined, [25, 35, 70, 45], 0.65, 65, '1\'00"', '13 lb',
-    [[1, 'tackle'], [1, 'thunder_shock'], [6, 'spark'], [11, 'shock_wave'], [14, 'thunder_wave'], [18, 'thunderbolt'], [20, 'flash_cannon'], [22, 'thunder']],
+    [[1, 'tackle'], [1, 'thunder_shock'], [6, 'spark'], [11, 'shock_wave'], [14, 'thunder_wave'], [18, 'thunderbolt'], [22, 'thunder']],
     'A floating metal ball with a single eye and two magnets.', 'It hums with static. It often appears near power stations and power lines.', [340, 600]),
   sp('gastly', 92, 'Gastly', 'Ghost', 'Poison', [30, 35, 30, 80], 0.65, 62, '4\'03"', '0.2 lb',
     [[1, 'lick'], [1, 'confuse_ray'], [8, 'night_shade'], [14, 'shadow_ball'], [18, 'sludge'], [22, 'sludge_bomb']],
@@ -597,7 +583,6 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   charcoal: { id: 'charcoal', name: 'Charcoal', price: 1500, short: 'CHARCOAL', held: { element: 'Fire', multiplier: 1.2 }, description: 'A held item. Fire moves deal 20% more damage.' },
   mysticwater: { id: 'mysticwater', name: 'Mystic Water', price: 1500, short: 'MYSTIC WATER', held: { element: 'Water', multiplier: 1.2 }, description: 'A held item. Water moves deal 20% more damage.' },
   miracleseed: { id: 'miracleseed', name: 'Miracle Seed', price: 1500, short: 'MIRACLE SEED', held: { element: 'Grass', multiplier: 1.2 }, description: 'A held item. Grass moves deal 20% more damage.' },
-  lightball: { id: 'lightball', name: 'Light Ball', price: 2000, short: 'LIGHT BALL', held: { pikachuBoost: 2 }, description: 'A held item for Pikachu. Doubles its Attack and Sp. Atk. Partner Pikachu starts with one in Yellow Enhanced.' },
 };
 
 /** Every item in bag and shop order: Balls, medicine, then held items. */
@@ -605,7 +590,7 @@ export const ITEM_ORDER: ItemId[] = [
   'orb', 'greatball', 'ultraball',
   'potion', 'superpotion', 'fullrestore', 'revive', 'fullheal', 'antidote', 'paralyzeheal', 'burnheal', 'iceheal', 'awakening',
   'cheriberry', 'chestoberry', 'pechaberry', 'lumberry', 'sitrusberry',
-  'magnet', 'charcoal', 'mysticwater', 'miracleseed', 'lightball',
+  'magnet', 'charcoal', 'mysticwater', 'miracleseed',
 ];
 
 /* ------------------------------------------------------------------ */

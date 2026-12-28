@@ -1,5 +1,4 @@
 import type { BuildingDef, Dir, MapExit, NpcDef, PickupDef, SignDef, TriggerDef, WorldMap } from './types';
-import { applyKantoLayouts } from './kantoLayouts';
 
 class MapBuilder {
   g: string[][];
@@ -181,9 +180,6 @@ function makeRoute1(): WorldMap {
   b.rect(14, 12, 5, 3, '"');
   b.rect(2, 3, 3, 3, 'f');
   b.rect(17, 20, 3, 2, 'f');
-  // FireRed ledges: one-way drops right below the tall grass patches.
-  b.rect(14, 15, 5, 1, 'j');
-  b.rect(14, 29, 5, 1, 'j');
 
   const npcs: NpcDef[] = [
     {
@@ -349,7 +345,6 @@ function makeForest(): WorldMap {
   b.rect(25, 12, 2, 2, 'f');
 
   const npcs: NpcDef[] = [
-    { id: 'rocket_forest', x: 18, y: 20, dir: 'down', look: 'rocket', name: 'Jessie & James', lines: [], role: 'trainer:rocket_forest', sight: 0 },
     { id: 'bug_rick', x: 18, y: 18, dir: 'left', look: 'bugcatcher', name: 'Bug Catcher Rick', lines: [], role: 'trainer:bugcatcher', sight: 4 },
     { id: 'bug_doug', x: 22, y: 21, dir: 'down', look: 'bugcatcher', name: 'Bug Catcher Doug', lines: [], role: 'trainer:bugcatcher2', sight: 3 },
     {
@@ -1297,9 +1292,6 @@ export const MAP_ORDER = [
 ];
 
 export const START_POSITION = { mapId: 'pallet', x: 6, y: 11, dir: 'up' as Dir };
-
-// Move all 16 maps onto the real FireRed layouts and coordinates (see kantoLayouts.ts).
-applyKantoLayouts(MAPS, START_POSITION);
 
 export const TALL_GRASS = '"';
 

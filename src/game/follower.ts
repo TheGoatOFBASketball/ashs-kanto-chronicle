@@ -5,7 +5,7 @@
  * drawing (drawWorldPikachu in pixels.ts).
  */
 import type { Dir, WorldMap } from './types';
-import { BEHAVIOR, LEDGE_HOP, MOVE } from './tilemeta';
+import { BEHAVIOR, MOVE } from './tilemeta';
 import { behaviorAt, movementAt } from './world';
 
 export interface FollowerState {
@@ -148,10 +148,7 @@ export function stepFollower(k: FollowerState, trail: FollowStep[], map: WorldMa
     trail.shift();
     return;
   }
-  const sdx = Math.sign(dx);
-  const sdy = Math.sign(dy);
-  const hop = Math.abs(dx) + Math.abs(dy) === 2 ? LEDGE_HOP[movementAt(map, k.x + sdx, k.y + sdy)] : undefined;
-  const ledgeHop = Boolean(hop && hop[0] === sdx && hop[1] === sdy);
+  const ledgeHop = dx === 0 && dy === 2 && movementAt(map, k.x, k.y + 1) === MOVE.LEDGE_DOWN;
   if (Math.abs(dx) + Math.abs(dy) !== 1 && !ledgeHop) {
     // Not one straight step (for example after a warp): appear on the tile instead.
     trail.shift();

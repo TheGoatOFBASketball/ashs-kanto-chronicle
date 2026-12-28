@@ -18,14 +18,12 @@ const gmt = readFileSync(P + 'data/tilesets/primary/general/metatiles.bin');
 const smt = readFileSync(P + 'data/tilesets/secondary/pallet_town/metatiles.bin');
 
 // General metatiles the game uses:
-//   flowers 4, bush 5, grass 8/9/16/17, tall grass 13, trees 28/29 crown + 36/37 base
-//   (spliced into one-cell trees), ledges 135 with end caps 176/177,
+//   flowers 4, grass 8/9, tall grass 13, trees 20/21/28/29, ledges 135,
 //   sand path set 211/212/213/219/220/221/227/228/229/258/259/260/261,
-//   grey rail fence: horizontal body 223 + end 231, vertical top cap 236 + post 244 + bottom cap 252,
 //   water set 288/289/290/291/292/298/299/300, grass bank below water 307,
 //   wooden bridge (Bond Bridge, Three Island): 445/446/447 top row, 453/454/455 deck row,
 //   461/462 bottom beam and shadow over water.
-const USED = [4, 5, 8, 9, 13, 16, 17, 28, 29, 36, 37, 135, 176, 177, 211, 212, 213, 219, 220, 221, 223, 227, 228, 229, 231, 236, 244, 252, 258, 259, 260, 261, 288, 289, 290, 291, 292, 298, 299, 300, 307, 445, 446, 447, 453, 454, 455, 461, 462];
+const USED = [4, 8, 9, 13, 20, 21, 28, 29, 135, 211, 212, 213, 219, 220, 221, 227, 228, 229, 258, 259, 260, 261, 288, 289, 290, 291, 292, 298, 299, 300, 307, 445, 446, 447, 453, 454, 455, 461, 462];
 const meta: Record<number, number[]> = {};
 for (const id of USED) meta[id] = readMeta(id >= 640 ? smt : gmt, id >= 640 ? id - 640 : id);
 

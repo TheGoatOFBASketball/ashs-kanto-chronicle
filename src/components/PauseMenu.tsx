@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ABILITIES, COSMETICS, EPISODES, GYMS, GYM_ORDER, ITEMS, ITEM_ORDER, MOVES, SPECIES_LIST, abilityOfSpecies, elementColor } from '../game/data';
 import { STATUS_NAME, STATUS_TAG, bondOf, bondTier, expToNext, heldGiftCheck, isBallItem, medicineCheck, relearnableMoves, speciesOf } from '../game/logic';
-import { DEFAULT_OPTIONS, effectiveOptions, type GameOptions, type GameRun, type ItemId } from '../game/types';
+import { DEFAULT_OPTIONS, type GameOptions, type GameRun, type ItemId } from '../game/types';
 import type { AudioEngine } from '../game/audio';
 import { artUrl, badgeUrl, itemKey } from '../game/gameArt';
 import { PixelSprite } from './PixelSprite';
-import { RigbyPikachu } from '../rigby/RigbyPikachu';
 
 interface Props {
   run: GameRun;
@@ -23,11 +22,7 @@ interface Props {
   onSwapBox: (partyUid: string, boxUid: string) => string;
   onRememberMove: (uid: string, moveId: string, forgetIndex: number | null) => string;
   onTakeItem: (uid: string) => string;
-  onToggleOption: <K extends keyof GameOptions>(key: K, value: GameOptions[K]) => void;
-  /** Move Deleter: forget one move of a party Pokémon. */
-  onForgetMove: (uid: string, index: number) => string;
-  /** Yellow Enhanced partner field move: Fly to the last Pokémon Center or Pallet Town. */
-  onPartnerFly: (target: 'rest' | 'pallet') => void;
+  onToggleOption: (key: keyof GameOptions, value: boolean) => void;
 }
 
 type Tab = 'party' | 'bag' | 'episodes' | 'trainer' | 'dex' | 'options';
@@ -41,26 +36,16 @@ const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'options', label: 'Options', icon: '⚙' },
 ];
 
-type BooleanOptionKey = { [K in keyof GameOptions]: GameOptions[K] extends boolean ? K : never }[keyof GameOptions];
-
 /** Modern battle rules: off by default so the core game plays like FireRed. */
-const OPTION_DEFS: Array<{ key: BooleanOptionKey; name: string; description: string }> = [
+const OPTION_DEFS: Array<{ key: keyof GameOptions; name: string; description: string }> = [
   { key: 'expShare', name: 'Party Exp. Share', description: 'All healthy party Pokémon gain EXP each time a foe is defeated. Off: only Pokémon that battled gain EXP.' },
   { key: 'physicalSpecialSplit', name: 'Gen 4+ move split', description: 'Special moves use Sp. Atk and Sp. Def. Off: every move uses Attack and Defense, like a simple classic rule set.' },
   { key: 'fairyMatchups', name: 'Fairy matchups', description: 'Fairy moves use the modern type chart: strong against Dragon and Fighting, resisted by Fire and Poison.' },
   { key: 'fastBattles', name: 'Fast battles', description: 'Battle messages and pauses run twice as fast. Catching and evolution scenes keep their normal speed.' },
-  { key: 'follower', name: 'Pikachu follower', description: 'Partner Pikachu walks one tile behind you in the overworld.' },
-  { key: 'dayNight', name: 'Day/night cycle', description: 'Yellow Enhanced tints the overworld by the local clock: dawn, day, dusk or night.' },
-  { key: 'nuzlocke', name: 'Nuzlocke run', description: 'Yellow Enhanced: fainted party Pokémon are released after a battle you do not lose.' },
 ];
 
 const hpClass = (pct: number) => (pct > 50 ? 'hp-green' : pct > 20 ? 'hp-yellow' : 'hp-red');
 const pad2 = (n: number) => String(n).padStart(2, '0');
-const DIFFICULTIES: Array<{ id: GameOptions['difficulty']; label: string }> = [
-  { id: 'casual', label: 'Casual' },
-  { id: 'balanced', label: 'Balanced' },
-  { id: 'challenge', label: 'Challenge' },
-];
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -71,31 +56,16 @@ function formatTime(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw, onSwapBox, onRememberMove, onForgetMove, onTakeItem, onPartnerFly, onToggleOption }: Props) {
+export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onExit, onUseItem, onSetLead, onEquip, onReplayGym, onWithdraw, onSwapBox, onRememberMove, onTakeItem, onToggleOption }: Props) {
   const [tab, setTab] = useState<Tab>('party');
   const [notice, setNotice] = useState('');
   // Bag picker: choose the party Pokémon for a medicine or a held item.
   const [picker, setPicker] = useState<{ id: ItemId; mode: 'use' | 'give' } | null>(null);
   // PC Box swap: uid of the boxed Pokémon that comes to the party, or null.
   const [swapUid, setSwapUid] = useState<string | null>(null);
-  // Move Reminder / Move Deleter: uid of the Pokémon, chosen move and mode, or null when closed.
-  const [reminder, setReminder] = useState<{ uid: string; moveId: string | null; mode?: 'remember' | 'forget' } | null>(null);
-  // X / Esc closes the Move Reminder or Move Deleter card first, without closing the whole Trainer Menu.
-  useEffect(() => {
-    if (!reminder) return;
-    const onKey = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      if (k !== 'x' && k !== 'escape' && k !== 'backspace') return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      audio.ui();
-      setReminder(null);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [reminder]);
-  const options: GameOptions = effectiveOptions(run.options);
-  const enhanced = options.yellowEnhanced;
+  // Move Reminder: uid of the Pokémon and the move it wants to remember, or null when closed.
+  const [reminder, setReminder] = useState<{ uid: string; moveId: string | null } | null>(null);
+  const options: GameOptions = { ...DEFAULT_OPTIONS, ...(run.options ?? {}) };
   const [dexSel, setDexSel] = useState<string>(run.party[0]?.speciesId ?? 'pikachu');
   const selectedSpecies = SPECIES_LIST.find((s) => s.id === dexSel) ?? SPECIES_LIST[0];
   const seen = new Set(run.seen);
@@ -146,7 +116,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
             <span className="pause-sun" aria-hidden="true" />
             <div>
               <b>TRAINER MENU</b>
-              <em>{mapName} · {formatTime(run.playSeconds)} · Slot {run.slot ?? 1}{enhanced ? ' · ⚡ Yellow Enhanced' : ''}</em>
+              <em>{mapName} · {formatTime(run.playSeconds)} · Slot {run.slot ?? 1}</em>
             </div>
           </div>
           <button type="button" className="mini-btn" onClick={() => { audio.cancel(); onClose(); }}>Close (X)</button>
@@ -246,17 +216,9 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         <button
                           type="button"
                           className="mini-btn"
-                          onClick={() => { audio.ui(); setNotice(''); setReminder({ uid: c.uid, moveId: null, mode: 'remember' }); }}
+                          onClick={() => { audio.ui(); setNotice(''); setReminder({ uid: c.uid, moveId: null }); }}
                         >
                           Move Reminder
-                        </button>
-                        <button
-                          type="button"
-                          className="mini-btn"
-                          title="Move Deleter: forget one move, keeping at least one"
-                          onClick={() => { audio.ui(); setNotice(''); setReminder({ uid: c.uid, moveId: null, mode: 'forget' }); }}
-                        >
-                          Move Deleter
                         </button>
                       </div>
                     </div>
@@ -264,19 +226,6 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                 })}
               </div>
               <div className="menu-party-side">
-                {enhanced && partner && (
-                  <div className="side-card rigby-field-card">
-                    <h4>Partner Field Moves</h4>
-                    <div className="rigby-field-stage">
-                      {partner.speciesId === 'pikachu' ? <RigbyPikachu size={92} /> : <PixelSprite speciesId={partner.speciesId} size={64} />}
-                    </div>
-                    <p>No HM slaves needed. Pikachu uses <b>Fly</b> from here to soar to your last Pokémon Center or back to Pallet Town.</p>
-                    <div className="partner-fly-row">
-                      <button type="button" className="mini-btn" onClick={() => { audio.confirm(); onPartnerFly('rest'); }}>✈ Last Pokémon Center</button>
-                      <button type="button" className="mini-btn" onClick={() => { audio.confirm(); onPartnerFly('pallet'); }}>✈ Pallet Town</button>
-                    </div>
-                  </div>
-                )}
                 <div className="side-card">
                   <h4>Partner Bond</h4>
                   {partner ? (
@@ -496,7 +445,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                 </div>
                 {partner && (
                   <div className="trainer-card-partner">
-                    {enhanced && partner.speciesId === 'pikachu' ? <RigbyPikachu size={54} /> : <PixelSprite speciesId={partner.speciesId} size={46} />}
+                    <PixelSprite speciesId={partner.speciesId} size={46} />
                     <span>♥ {bondOf(partner)}</span>
                   </div>
                 )}
@@ -656,8 +605,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
             <div className="menu-options">
               <div className="options-list">
                 {OPTION_DEFS.map((o) => {
-                  const on = Boolean(options[o.key]);
-                  const locked = enhanced && (o.key === 'physicalSpecialSplit' || o.key === 'fairyMatchups');
+                  const on = options[o.key];
                   return (
                     <div key={o.key} className={`option-row ${on ? 'is-on' : ''}`}>
                       <div className="option-text">
@@ -669,52 +617,24 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         role="switch"
                         aria-checked={on}
                         aria-label={`${o.name}: ${on ? 'On' : 'Off'}`}
-                        disabled={locked}
-                        title={locked ? 'Yellow Enhanced always runs this modern rule.' : undefined}
                         className={`option-switch ${on ? 'is-on' : ''}`}
                         onClick={() => {
-                          if (locked) return;
                           audio.ui();
-                          onToggleOption(o.key, !on as never);
+                          onToggleOption(o.key, !on);
                           setNotice(`${o.name}: ${on ? 'Off' : 'On'}.`);
                         }}
                       >
                         <span className="option-switch-track" aria-hidden="true"><i /></span>
-                        <b>{locked ? 'ALWAYS ON' : on ? 'ON' : 'OFF'}</b>
+                        <b>{on ? 'ON' : 'OFF'}</b>
                       </button>
                     </div>
                   );
                 })}
-                {enhanced && (
-                  <div className="option-row is-on enh-difficulty-row">
-                    <div className="option-text">
-                      <b>Difficulty</b>
-                      <p>Casual: foes are 2 levels lower and you deal +12% damage. Balanced: standard Kanto. Challenge: foes are 2 levels higher and deal +12% damage.</p>
-                    </div>
-                    <div className="enh-pills compact">
-                      {DIFFICULTIES.map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          className={`enh-pill ${options.difficulty === d.id ? 'is-chosen' : ''}`}
-                          aria-pressed={options.difficulty === d.id}
-                          onClick={() => {
-                            audio.ui();
-                            onToggleOption('difficulty', d.id);
-                            setNotice(`Difficulty: ${d.label}.`);
-                          }}
-                        >
-                          <b>{d.label}</b>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
               <div className="menu-options-side">
                 <div className="side-card">
-                  <h4>{enhanced ? 'Yellow Enhanced rules' : 'Classic by default'}</h4>
-                  <p>{enhanced ? 'Yellow Enhanced always runs the modern move split, Fairy matchups, partner perks and the new Kanto features. Switch off the journey mode in a Classic run to use the original FireRed rule set.' : 'Every option starts off, so battles play like classic FireRed. Your choices save with this journey and load with it on any device.'}</p>
+                  <h4>Classic by default</h4>
+                  <p>Every option starts off, so battles play like classic FireRed. Your choices save with this journey and load with it on any device.</p>
                 </div>
                 <div className="side-card">
                   <h4>Party Exp. Share</h4>
@@ -740,7 +660,6 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
           const known = new Set(mon.moves.map((m) => m.id));
           const options = relearnableMoves(mon).filter((id) => !known.has(id));
           const chosen = reminder.moveId ? MOVES[reminder.moveId] : null;
-          const deleting = reminder.mode === 'forget';
           const pick = (moveId: string) => {
             audio.ui();
             if (mon.moves.length < 4) {
@@ -749,7 +668,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
               if (msg.includes('remembered')) setReminder(null);
               return;
             }
-            setReminder({ uid: mon.uid, moveId, mode: 'remember' });
+            setReminder({ uid: mon.uid, moveId });
           };
           const forget = (index: number) => {
             if (!reminder.moveId) return;
@@ -758,49 +677,22 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
             if (msg.includes('remembered')) setReminder(null);
             else audio.cancel();
           };
-          const deleteMove = (index: number) => {
-            const msg = onForgetMove(mon.uid, index);
-            setNotice(msg);
-            if (msg.includes('forgot')) {
-              audio.confirm();
-              setReminder(null);
-            } else audio.cancel();
-          };
           return (
-            <div className="reminder-layer" role="dialog" aria-label={deleting ? 'Move Deleter' : 'Move Reminder'}>
+            <div className="reminder-layer" role="dialog" aria-label="Move Reminder">
               <div className="reminder-panel">
                 <div className="reminder-head">
-                  <b>{deleting ? 'MOVE DELETER' : 'MOVE REMINDER'}</b>
+                  <b>MOVE REMINDER</b>
                   <button type="button" className="mini-btn" onClick={() => { audio.cancel(); setReminder(null); }}>Close (X)</button>
                 </div>
                 <p className="reminder-sub">
-                  {deleting
-                    ? `Choose a move for ${sp.name} to forget. It must keep at least one move.`
-                    : chosen
-                      ? `${sp.name} wants to remember ${chosen.name}. Choose one of its moves to forget.`
-                      : options.length > 0
-                        ? `Choose a move for ${sp.name} to remember. It can recall any move from its own learnset up to Lv.${mon.level}.`
-                        : `${sp.name} has no other moves to remember at Lv.${mon.level}.`}
+                  {chosen
+                    ? `${sp.name} wants to remember ${chosen.name}. Choose one of its moves to forget.`
+                    : options.length > 0
+                      ? `Choose a move for ${sp.name} to remember. It can recall any move from its own learnset up to Lv.${mon.level}.`
+                      : `${sp.name} has no other moves to remember at Lv.${mon.level}.`}
                 </p>
                 {notice && <div className="pause-notice" role="status">{notice}</div>}
-                {deleting ? (
-                  <div className="reminder-grid">
-                    {mon.moves.map((m, i) => {
-                      const mv = MOVES[m.id];
-                      return (
-                        <button key={m.id} type="button" className="reminder-move" disabled={mon.moves.length <= 1} onClick={() => deleteMove(i)}>
-                          <span className="reminder-move-top"><b>{mv.name}</b><em>PP {m.pp}/{m.maxPp}</em></span>
-                          <span className="reminder-move-mid">
-                            <span className="type-chip" style={{ background: elementColor(mv.type) }}>{mv.type}</span>
-                            <span className="mon-stat">PWR {mv.power > 0 ? mv.power : '—'}</span>
-                            <span className="mon-stat">ACC {mv.accuracy}</span>
-                          </span>
-                          <small>{mon.moves.length <= 1 ? 'A Pokémon must keep at least one move.' : `Forget ${mv.name}. ${mv.description}`}</small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : chosen ? (
+                {chosen ? (
                   <div className="reminder-grid">
                     {mon.moves.map((m, i) => {
                       const mv = MOVES[m.id];
@@ -816,7 +708,7 @@ export function PauseMenu({ run, mapName, objective, audio, onClose, onSave, onE
                         </button>
                       );
                     })}
-                    <button type="button" className="reminder-move reminder-back" onClick={() => { audio.cancel(); setReminder({ uid: mon.uid, moveId: null, mode: 'remember' }); }}>
+                    <button type="button" className="reminder-move reminder-back" onClick={() => { audio.cancel(); setReminder({ uid: mon.uid, moveId: null }); }}>
                       <b>← Back</b>
                       <small>Keep the four moves {sp.name} knows now.</small>
                     </button>

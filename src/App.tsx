@@ -3,7 +3,7 @@ import { AudioEngine } from './game/audio';
 import { BOND_START_PARTNER } from './game/data';
 import { createCreature, emptyBag, listSaveSlots, loadRun, saveRun, saveRecency, type SaveSlotInfo } from './game/logic';
 import { START_POSITION } from './game/maps';
-import { DEFAULT_OPTIONS, SAVE_VERSION, YELLOW_OPTIONS, type GameRun, type NewGameConfig } from './game/types';
+import { DEFAULT_OPTIONS, SAVE_VERSION, type GameRun } from './game/types';
 import { Adventure } from './components/Adventure';
 import { EndingScreen } from './components/EndingScreen';
 import { IntroFilm } from './components/IntroFilm';
@@ -50,26 +50,8 @@ export default function App() {
     if (!next && !audio.unlocked) audio.unlock();
   };
 
-  const handleNewGame = (playerName: string, slot: number, config: NewGameConfig = { mode: 'classic', difficulty: 'balanced', nuzlocke: false, follower: true, dayNight: false }) => {
-    const yellow = config.mode === 'yellow';
-    const options = yellow
-      ? {
-          ...YELLOW_OPTIONS,
-          difficulty: config.difficulty,
-          nuzlocke: config.nuzlocke,
-          follower: config.follower,
-          dayNight: config.dayNight,
-        }
-      : { ...DEFAULT_OPTIONS, follower: true };
-    const partner = createCreature('pikachu', 7, { bond: BOND_START_PARTNER, partner: yellow });
-    if (yellow) {
-      // Yellow Enhanced partner: Light Ball, plus the anime signature moves from the start.
-      partner.moves = ['thunder_shock', 'quick_attack', 'iron_tail', 'volt_tackle'].map((id) => {
-        const pp = ({ thunder_shock: 30, quick_attack: 25, iron_tail: 15, volt_tackle: 15 } as Record<string, number>)[id] ?? 15;
-        return { id, pp, maxPp: pp };
-      });
-      partner.heldItem = 'lightball';
-    }
+  const handleNewGame = (playerName: string, slot: number) => {
+    const partner = createCreature('pikachu', 7, { bond: BOND_START_PARTNER });
     const now = Date.now();
     const fresh: GameRun = {
       version: SAVE_VERSION,
@@ -102,7 +84,7 @@ export default function App() {
       turns: 0,
       startedAt: now,
       lastSavedAt: now,
-      options,
+      options: { ...DEFAULT_OPTIONS },
     };
     saveRun(fresh);
     refreshSlots();

@@ -14,9 +14,7 @@ export type Element =
   | 'Ghost'
   | 'Fighting'
   | 'Dragon'
-  | 'Fairy'
-  | 'Dark'
-  | 'Steel';
+  | 'Fairy';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
 
@@ -24,7 +22,7 @@ export type Dir = 'up' | 'down' | 'left' | 'right';
 export type BallKind = 'orb' | 'greatball' | 'ultraball';
 
 /** Items a Pokémon can hold. Berries trigger once, and boosters raise one move type. */
-export type HeldItemId = 'cheriberry' | 'chestoberry' | 'pechaberry' | 'sitrusberry' | 'lumberry' | 'magnet' | 'charcoal' | 'mysticwater' | 'miracleseed' | 'lightball';
+export type HeldItemId = 'cheriberry' | 'chestoberry' | 'pechaberry' | 'sitrusberry' | 'lumberry' | 'magnet' | 'charcoal' | 'mysticwater' | 'miracleseed';
 
 export type ItemId =
   | BallKind
@@ -55,8 +53,6 @@ export interface HeldEffect {
   element?: Element;
   /** Damage multiplier for the boosted type (1.2 = 20% more damage). */
   multiplier?: number;
-  /** Light Ball: doubles Attack and Sp. Atk for a Pikachu that holds it. */
-  pikachuBoost?: number;
 }
 
 /** Major status conditions. A Pokémon can have only one at a time. */
@@ -64,7 +60,7 @@ export type StatusCondition = 'paralysis' | 'poison' | 'burn' | 'sleep' | 'freez
 
 export interface MoveEffect {
   /** The five stage kinds match the keys of Stages. 'heal', 'drain', 'status' and 'confuse' are handled separately. */
-  kind: 'atk' | 'def' | 'spd' | 'acc' | 'eva' | 'heal' | 'drain' | 'status' | 'confuse' | 'focus';
+  kind: 'atk' | 'def' | 'spd' | 'acc' | 'eva' | 'heal' | 'drain' | 'status' | 'confuse';
   target: 'self' | 'foe';
   stages?: number;
   amount?: number;
@@ -171,8 +167,6 @@ export interface Creature {
   status?: StatusCondition;
   /** Held item. Berries trigger once and are used up; boosters stay held. */
   heldItem?: HeldItemId;
-  /** Partner Pikachu: gets a small stat buff and its own partner perks in Yellow Enhanced. */
-  partner?: boolean;
 }
 
 export interface EquippedGear {
@@ -192,8 +186,6 @@ export interface SignaturePhase {
   healPct?: number;
 }
 
-export type DifficultyId = 'casual' | 'balanced' | 'challenge';
-
 export interface GameOptions {
   /** When on, the whole party shares battle EXP. Off by default (classic: only battlers gain EXP). */
   expShare: boolean;
@@ -203,16 +195,6 @@ export interface GameOptions {
   fairyMatchups: boolean;
   /** When on, battle messages and pauses play in half the time. */
   fastBattles: boolean;
-  /** Yellow Enhanced journey: partner overhaul, modern rules and the new Kanto features. */
-  yellowEnhanced: boolean;
-  /** Yellow Enhanced difficulty: Casual, Balanced or Challenge. */
-  difficulty: DifficultyId;
-  /** Pikachu follower in the overworld. */
-  follower: boolean;
-  /** Yellow Enhanced day/night tint and night badge on the overworld. */
-  dayNight: boolean;
-  /** Nuzlocke run: fainted Pokémon are released after a won battle. */
-  nuzlocke: boolean;
 }
 
 export const DEFAULT_OPTIONS: GameOptions = {
@@ -220,44 +202,7 @@ export const DEFAULT_OPTIONS: GameOptions = {
   physicalSpecialSplit: false,
   fairyMatchups: false,
   fastBattles: false,
-  yellowEnhanced: false,
-  difficulty: 'balanced',
-  follower: true,
-  dayNight: false,
-  nuzlocke: false,
 };
-
-/** Fresh Yellow Enhanced journeys start with these rules. */
-export const YELLOW_OPTIONS: GameOptions = {
-  expShare: true,
-  physicalSpecialSplit: true,
-  fairyMatchups: true,
-  fastBattles: false,
-  yellowEnhanced: true,
-  difficulty: 'balanced',
-  follower: true,
-  dayNight: true,
-  nuzlocke: false,
-};
-
-/** The rules a battle actually uses: Yellow Enhanced always runs the modern split and Fairy chart. */
-export function effectiveOptions(options?: GameOptions): GameOptions {
-  const merged = { ...DEFAULT_OPTIONS, ...(options ?? {}) };
-  if (merged.yellowEnhanced) {
-    merged.physicalSpecialSplit = true;
-    merged.fairyMatchups = true;
-  }
-  return merged;
-}
-
-/** Choices made on the New Journey setup screen. */
-export interface NewGameConfig {
-  mode: 'yellow' | 'classic';
-  difficulty: DifficultyId;
-  nuzlocke: boolean;
-  follower: boolean;
-  dayNight: boolean;
-}
 
 export interface GameRun {
   version: number;
@@ -398,8 +343,6 @@ export interface WorldMap {
   music: MapMusic;
   /** Every map is drawn with two tilesets: the shared primary tileset and its own secondary tileset. */
   tilesets: { primary: 'shared'; secondary: SecondaryTilesetId };
-  /** FireRed layout key (fireRedLayoutData.ts). When set, the map draws this real FireRed layout. */
-  frLayout?: string;
   rows: string[];
   buildings: BuildingDef[];
   npcs: NpcDef[];

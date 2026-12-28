@@ -310,11 +310,9 @@ function trainerBody(trainerId: string, ctx: ScriptContext): ScriptCmd[] {
     route6a: ['Picnicker Dana', 'Picnicker Dana: A break by the river is nice, but a battle is better!', 'Picnicker Dana: What a battle!'],
     route6b: ['Camper Marco', 'Camper Marco: The road south goes to Vermilion City. First, beat my team!', 'Camper Marco: Vermilion is just south of here!'],
     sailor: ['Sailor Finn', 'Sailor Finn: Let\'s see if you are as tough as a sailor!', 'Sailor Finn: You are a real deckhand!'],
-    rocket_forest: ['Jessie & James', 'Jessie: Prepare for trouble! James: And make it double!', 'Meowth: That is right! Team Rocket blasts off again!'],
-    rocket_anne: ['Jessie & James', 'Jessie: That Rain Poncho is ours! James: And so is this ship!', 'Meowth: We will be back with a bigger team!'],
-    rocket1: ['Jessie & James', 'Jessie: The Game Corner hideout is ours! James: Meowth, let us show them!', 'Meowth: Team Rocket blasts off again!'],
-    rocket2: ['Jessie & James', 'Jessie: Silph Co. belongs to Team Rocket! James: And you are in our way!', 'Meowth: The boss will hear about this!'],
-    rocket3: ['Jessie & James', 'James: We will not let you reach the president!', 'Meowth: That is right! ...Wait, where did they go?'],
+    rocket1: ['Team Rocket Grunt', 'Team Rocket Grunt: Hey! This hideout is off limits! You saw nothing!', 'Team Rocket Grunt: Team Rocket blasts off again!'],
+    rocket2: ['Team Rocket Grunt', 'Team Rocket Grunt: We took over Silph Co.! The president is with us now!', 'Team Rocket Grunt: No way! The boss will hear of this!'],
+    rocket3: ['Team Rocket Elite', 'Team Rocket Elite: You will not reach the president! Arbok, show them!', 'Team Rocket Elite: Hmph! The top floor is up those stairs...'],
     channeler: ['Channeler Hope', 'Channeler Hope: The ghosts are restless! Show them your courage!', 'Channeler Hope: The spirits are calm again.'],
   };
   const entry = names[trainerId] ?? [trainerId, 'Trainer: Let\'s battle!', 'Trainer: Good battle!'];
@@ -655,32 +653,7 @@ function anneScript(ctx: ScriptContext): ScriptCmd[] {
   if (run.flags.anne_cleared) {
     return [say(['S.S. ANNE - The great ship has set sail. The crew waves to you from the deck. The rain poncho in your bag is a fine memory!'], 'S.S. Anne')];
   }
-  const duo: ScriptCmd[] = ctx.run.options?.yellowEnhanced
-    ? [
-        say(
-          [
-            'S.S. ANNE - Rain hammers the deck. Two figures in white uniforms block the gangway!',
-            'Jessie: Prepare for trouble! James: And make it double! Meowth: And hand over that Rain Poncho!',
-          ],
-          'S.S. Anne',
-        ),
-        {
-          op: 'battle',
-          role: 'rocket_anne',
-          onWin: [
-            say(
-              [
-                'Jessie: Team Rocket blasts off again!',
-                'Sailor Finn: You chased those two off! The crew can finish tying down the cargo now.',
-              ],
-              'S.S. Anne',
-            ),
-          ],
-        },
-      ]
-    : [];
   return [
-    ...duo,
     say(
       [
         'S.S. ANNE - Rain hammers the deck. The crew is busy tying down cargo!',
