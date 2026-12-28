@@ -97,26 +97,40 @@ export const TRAINERS: Record<string, TrainerDef> = {
     intro: 'Sailor Finn: A storm hit the S.S. Anne! The crew needs a hand. Think you can help?',
     winText: 'You are a real deckhand! Take this rain poncho from the crew!', loseText: 'The sea is not kind today!',
   },
+  rocket_forest: {
+    id: 'rocket_forest', name: 'Jessie & James', title: 'Team Rocket Duo',
+    team: [{ species: 'meowth', level: 9 }, { species: 'ekans', level: 9 }],
+    reward: 380, background: 'field',
+    intro: 'Jessie: Prepare for trouble! James: And make it double!',
+    winText: 'Team Rocket blasts off again!', loseText: 'Looks like trouble won this time!',
+  },
+  rocket_anne: {
+    id: 'rocket_anne', name: 'Jessie & James', title: 'Team Rocket Duo',
+    team: [{ species: 'meowth', level: 17 }, { species: 'ekans', level: 18 }, { species: 'koffing', level: 19 }],
+    reward: 780, background: 'town',
+    intro: 'Jessie: That Rain Poncho is ours! James: And so is the S.S. Anne!',
+    winText: 'Team Rocket blasts off again!', loseText: 'Team Rocket takes the ship!',
+  },
   rocket1: {
-    id: 'rocket1', name: 'Team Rocket Grunt', title: 'Team Rocket',
-    team: [{ species: 'ekans', level: 17 }, { species: 'koffing', level: 17 }],
-    reward: 420, background: 'city',
-    intro: 'Team Rocket Grunt: Hey! This hideout is off limits! You saw nothing!',
-    winText: 'Team Rocket blasts off again!', loseText: 'Told you not to mess with us!',
+    id: 'rocket1', name: 'Jessie & James', title: 'Team Rocket Duo',
+    team: [{ species: 'meowth', level: 20 }, { species: 'ekans', level: 20 }, { species: 'koffing', level: 21 }],
+    reward: 620, background: 'city',
+    intro: 'Jessie: The Game Corner hideout is ours! James: Meowth, let us show them!',
+    winText: 'Team Rocket blasts off again!', loseText: 'Team Rocket wins this round!',
   },
   rocket2: {
-    id: 'rocket2', name: 'Team Rocket Grunt', title: 'Team Rocket',
-    team: [{ species: 'koffing', level: 26 }, { species: 'zubat', level: 26 }],
-    reward: 900, background: 'city',
-    intro: 'Team Rocket Grunt: We took over Silph Co.! The president is with us now!',
-    winText: 'No way! The boss will hear of this!', loseText: 'Silph Co. belongs to Team Rocket!',
+    id: 'rocket2', name: 'Jessie & James', title: 'Team Rocket Duo',
+    team: [{ species: 'meowth', level: 27 }, { species: 'weezing', level: 28 }, { species: 'arbok', level: 29 }],
+    reward: 950, background: 'city',
+    intro: 'Jessie: Silph Co. belongs to Team Rocket! James: And you are in our way!',
+    winText: 'Team Rocket blasts off again!', loseText: 'Team Rocket owns Silph Co.!',
   },
   rocket3: {
-    id: 'rocket3', name: 'Team Rocket Elite', title: 'Team Rocket',
-    team: [{ species: 'ekans', level: 27 }, { species: 'arbok', level: 28 }],
-    reward: 1000, background: 'city',
-    intro: 'Team Rocket Elite: You will not reach the president! Arbok, show them!',
-    winText: 'Hmph! The top floor is up those stairs...', loseText: 'Team Rocket never loses!',
+    id: 'rocket3', name: 'Jessie & James', title: 'Team Rocket Duo',
+    team: [{ species: 'meowth', level: 30 }, { species: 'arbok', level: 31 }, { species: 'weezing', level: 31 }],
+    reward: 1100, background: 'city',
+    intro: 'James: We will not let you reach the president! Meowth: That is right!',
+    winText: 'Team Rocket blasts off again!', loseText: 'Team Rocket never loses!',
   },
   channeler: {
     id: 'channeler', name: 'Channeler Hope', title: 'Channeler',
@@ -196,8 +210,17 @@ export function rivalReward(stage: RivalStage): number {
 
 /* ------------------------------ SETUP BUILDER ------------------------------ */
 
-function teamCreatures(team: Array<{ species: string; level: number }>, bond = 25) {
-  return team.map((t) => createCreature(t.species, t.level, { bond }));
+/** Yellow Enhanced difficulty shifts foe levels: Casual -2, Balanced 0, Challenge +2. */
+export function foeLevelFor(level: number, run: GameRun): number {
+  const opts = run.options;
+  if (!opts?.yellowEnhanced) return level;
+  if (opts.difficulty === 'casual') return Math.max(2, level - 2);
+  if (opts.difficulty === 'challenge') return level + 2;
+  return level;
+}
+
+function teamCreatures(team: Array<{ species: string; level: number }>, bond = 25, run?: GameRun) {
+  return team.map((t) => createCreature(t.species, run ? foeLevelFor(t.level, run) : t.level, { bond }));
 }
 
 /** Builds the BattleSetup for any trainer id: a gym leader, a rival stage ('rival:2'), or a regular trainer. */
@@ -210,7 +233,7 @@ export function buildTrainerSetup(id: string, run: GameRun): BattleSetup | null 
       title: `Gym Leader ${gym.name}`,
       subtitle: `${gym.city} · ${gym.badge}`,
       opponentName: gym.name,
-      opponentParty: teamCreatures(gym.team, 30),
+      opponentParty: teamCreatures(gym.team, 30, run),
       intro: `Gym Leader ${gym.name} challenges you!`,
       winText: `You earned the ${gym.badge}!`,
       loseText: `${gym.name} wins this round. Train up and try again!`,
@@ -249,7 +272,7 @@ export function buildTrainerSetup(id: string, run: GameRun): BattleSetup | null 
       title: stage === 4 ? `Champion ${run.rivalName}` : `Rival ${run.rivalName}`,
       subtitle: stage === 4 ? 'Pokémon League Final' : `Rival Battle ${stage} of 4`,
       opponentName: run.rivalName,
-      opponentParty: teamCreatures(rivalTeam(run, stage), 28),
+      opponentParty: teamCreatures(rivalTeam(run, stage), 28, run),
       intro: `${run.rivalName}: Smell ya later, ${run.playerName}! Let's battle!`,
       winText: `You beat ${run.rivalName}!`,
       loseText: `${run.rivalName} wins this round!`,
@@ -271,7 +294,7 @@ export function buildTrainerSetup(id: string, run: GameRun): BattleSetup | null 
     title: t.title === 'Elite Four' ? `Elite Four ${t.name}` : t.name,
     subtitle: t.title === 'Elite Four' ? 'Pokémon League Gauntlet' : t.title,
     opponentName: t.name,
-    opponentParty: teamCreatures(t.team, t.isLeague ? 30 : 20),
+    opponentParty: teamCreatures(t.team, t.isLeague ? 30 : 20, run),
     intro: t.intro,
     winText: t.winText,
     loseText: t.loseText,
@@ -299,9 +322,10 @@ export function buildGymRematch(gymId: string, run: GameRun): BattleSetup | null
 
 /* ------------------------------ WILD ------------------------------ */
 
-export function buildWildSetup(map: WorldMap, speciesId: string, level: number): BattleSetup | null {
+export function buildWildSetup(map: WorldMap, speciesId: string, level: number, run?: GameRun): BattleSetup | null {
   const sp = SPECIES[speciesId];
   if (!sp) return null;
+  if (run) level = foeLevelFor(level, run);
   const bond = 10;
   return {
     kind: 'wild',

@@ -3,8 +3,8 @@
  *
  * Builds the shared tile sheet and metatiles for outdoor terrain from the FireRed
  * tilesets (General + Pallet Town + Cerulean City): grass, paths, tall grass, flowers,
- * water, wooden bridges, ledges and the two-cell trees. The raw FireRed data lives in
- * fireRedTilesData.ts.
+ * water, wooden bridges, ledges, bushes, rail fences and the trees. The raw FireRed
+ * data lives in fireRedTilesData.ts.
  */
 import { TileSheet, type MetatileDef } from './tileSheet';
 import { FR_CER_B64, FR_CER_META, FR_META, FR_PALS_B64, FR_PRIM_B64, FR_SEC_B64, FR_WATER_ANIM } from './fireRedTilesData';
@@ -13,14 +13,17 @@ export interface FireRedGround {
   /**
    * Flat ground metatile for a terrain character (0 = none).
    * nb(dx, dy) returns the terrain character of a neighbour cell, for edge autotiling.
-   * y is the cell row (bridges alternate their deck rows by it).
+   * variant is a 0..3 hash for grass tufts; y is the cell row (bridges alternate their deck rows by it).
    */
   ground(ch: string, variant: number, nb: (dx: number, dy: number) => string, y: number): number;
   /** Solid object metatile for a terrain character (0 = none) and its overlay top part. */
-  object(ch: string, variant: number): { obj: number; top: number };
+  object(ch: string, variant: number, nb: (dx: number, dy: number) => string): { obj: number; top: number };
   /** Overlay metatile for the top half of a tree, drawn one cell above the trunk. */
   treeTop(variant: number): number;
 }
+
+/** FireRed grass tiles: the two pairs (8/9 tufts, 16/17 plain), picked per cell by the terrain hash. */
+const GRASS = [8, 9, 16, 17];
 
 const PRIMARY_TILES = 0x280; // FireRed lays the secondary tileset right after the 640 primary tiles
 
@@ -331,6 +334,41 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
       return waterDef(nb(-1, -1) === 'b' ? 462 : 461);
     };
 
+    /* ---- One-cell trees, cut from the FireRed tree art ---- */
+    // FireRed draws a round tree as a 2x2 block of metatiles: crown top 28/29 and crown base
+    // with the trunk 36/37 (left/right halves of the same tree). Our maps place trees one cell
+    // apart, so splice() cuts the middle 16 pixels out of the crown top and out of the crown
+    // base: right half of 28 + left half of 29 is the 16 px crown, right half of 36 + left
+    // half of 37 is the 16 px cell with the trunk. Every pixel is FireRed's own tree art.
+    const spliceCache = new Map<string, number>();
+    const splice = (a: number, b: number, solid = false): number => {
+      const key = `${a}|${b}|${solid ? 1 : 0}`;
+      const hit = spliceCache.get(key);
+      if (hit !== undefined) return hit;
+      const ea = FR_META[a];
+      const eb = FR_META[b];
+      if (!ea || !eb) return 0;
+      const pa = pixelsOf(ea, -1, false);
+      const pb = pixelsOf(eb, -1, false);
+      const img = new Uint8ClampedArray(16 * 16 * 4);
+      for (let y = 0; y < 16; y += 1) {
+        for (let x = 0; x < 8; x += 1) {
+          const li = (y * 16 + 8 + x) * 4; // right half of a
+          const ri = (y * 16 + x) * 4; // left half of b
+          for (let k = 0; k < 4; k += 1) {
+            img[(y * 16 + x) * 4 + k] = pa[li + k];
+            img[(y * 16 + 8 + x) * 4 + k] = pb[ri + k];
+          }
+        }
+      }
+      const out = metas.length;
+      metas.push({ tiles: tilesOf(img), solid });
+      spliceCache.set(key, out);
+      return out;
+    };
+    const treeCrown = (): number => splice(28, 29);
+    const treeBase = (): number => splice(36, 37, true);
+
     const table: FireRedGround = {
       ground(ch, variant, nb, y) {
         switch (ch) {
@@ -350,28 +388,32 @@ export function installFireRedGround(sheet: TileSheet, metas: MetatileDef[]): Fi
           case 'f':
             return def(4, 2); // FireRed flowers
           case 'j':
-            return def(135, 2); // ledge
-          case '.':
+            // FireRed ledge: end caps 176/177, middle 135.
+            return def(nb(-1, 0) !== 'j' ? 176 : nb(1, 0) !== 'j' ? 177 : 135, 2);
+          default:
             // Grass right below a water body carries the FireRed earth bank along its top.
             if (nb(0, -1) === '~') return def(307, 2);
-            return def(8 + (variant & 1), 2);
-          default:
-            return def(8 + (variant & 1), 2);
+            return def(GRASS[variant & 3], 2);
         }
       },
-      object(ch, variant) {
-        if (ch === 'T') {
-          const lower = 20 + (variant & 1);
-          return { obj: def(lower, 0, true) || def(lower, 2, true), top: def(lower, 1) };
-        }
-        if (ch === 'P' || ch === 'r' || ch === '=') {
-          const lower = 20;
-          return { obj: def(lower, 2, true), top: 0 };
+      object(ch, variant, nb) {
+        if (ch === 'T') return { obj: treeBase(), top: 0 };
+        // Round bush (General 5): bushes, rocks, hedges and the old lamp spots.
+        if (ch === 'P' || ch === 'r' || ch === '=' || ch === 'l') return { obj: def(5, 2, true), top: 0 };
+        if (ch === 'F') {
+          // FireRed grey rail fence: a vertical run uses top cap 236, post 244, bottom cap 252;
+          // a horizontal run uses body 223 and end 231 (as on FireRed Cerulean City).
+          const up = nb(0, -1) === 'F';
+          const down = nb(0, 1) === 'F';
+          if (up || down) return { obj: def(!up ? 236 : !down ? 252 : 244, 2, true), top: 0 };
+          const right = nb(1, 0) === 'F';
+          if (nb(-1, 0) === 'F' || right) return { obj: def(right ? 223 : 231, 2, true), top: 0 };
+          return { obj: def(236, 2, true), top: 0 };
         }
         return { obj: 0, top: 0 };
       },
-      treeTop(variant) {
-        return def(28 + (variant & 1), 2);
+      treeTop() {
+        return treeCrown();
       },
     };
     tallFlatId = def(13, 2);

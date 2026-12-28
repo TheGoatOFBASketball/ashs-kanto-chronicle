@@ -1,0 +1,21 @@
+pikachu-partner.png
+size: 128, 256
+filter: Nearest, Nearest
+arm_l
+bounds: 80, 90, 28, 28
+arm_r
+bounds: 80, 120, 28, 28
+body
+bounds: 2, 2, 72, 80
+ear_l
+bounds: 80, 48, 30, 40
+ear_r
+bounds: 80, 2, 36, 44
+foot_l
+bounds: 2, 228, 38, 24
+foot_r
+bounds: 2, 228, 38, 24
+head
+bounds: 2, 84, 76, 64
+tail
+bounds: 2, 150, 62, 76

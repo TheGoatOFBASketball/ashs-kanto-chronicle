@@ -7,6 +7,7 @@ import { hash } from './tiles';
 import { drawItemIcon } from './gameArt';
 import { installFireRedBuildings } from './fireRedBuildings';
 import { fireRedTallFlatId, installFireRedGround } from './fireRedTiles';
+import { compileFireRedLayoutMap } from './fireRedLayout';
 import { BEHAVIOR, MOVE, type MovePermission, type TileBehavior } from './tilemeta';
 
 /**
@@ -53,6 +54,8 @@ export interface WorldTiles {
   metatileCount: number;
   /** True when the terrain uses the FireRed ground tiles (General + Pallet Town). */
   fr: boolean;
+  /** True when the map draws a real FireRed layout (see fireRedLayout.ts). */
+  layout?: boolean;
 }
 
 // Cached per map object, so a changed map can never reuse stale tiles.
@@ -69,12 +72,45 @@ export function compileWorld(map: WorldMap): WorldTiles {
   const metas: MetatileDef[] = primary.metas.map((m) => ({ ...m }));
   // The map's own secondary tileset, with its own hardware tile sheet.
   const secondary = new TileSheet(`${map.id}:${map.tilesets.secondary}`);
-  // Only build the secondary pieces that this map actually places.
+  // FireRed layout maps: real FireRed metatiles, collision and behaviors (no procedural terrain).
+  if (map.frLayout) {
+    const lay = compileFireRedLayoutMap(map, primary.sheet, metas);
+    if (lay) {
+      const world: WorldTiles = {
+        mapId: map.id,
+        w,
+        h,
+        primary: primary.sheet,
+        secondary,
+        metas,
+        layers: { ground: lay.ground, objects: lay.objects, overlay: lay.overlay },
+        solid: lay.solid,
+        perm: lay.perm,
+        behavior: lay.behavior,
+        tall: lay.tall,
+        lamps: [],
+        smokes: [],
+        beacons: [],
+        fountains: [],
+        primaryTiles: primary.sheet.tileCount,
+        secondaryTiles: secondary.tileCount,
+        metatileCount: metas.length,
+        fr: true,
+        layout: true,
+      };
+      worldCache.set(map, world);
+      return world;
+    }
+  }
+  // FireRed terrain tiles (grass, paths, trees, ledges, water...). Null if data is missing.
+  const fr = installFireRedGround(primary.sheet, metas);
+  // Only build the procedural secondary pieces that this map actually places, and only when
+  // the FireRed tiles are unavailable (in FireRed mode 'l', 'L' and 'r' draw FireRed tiles).
   const terrain = map.rows.join('');
   const pieces = buildSecondaryPieces(secondary, metas, map.tilesets.secondary, {
-    lamp: terrain.includes('l'),
-    log: terrain.includes('L'),
-    crystalRock: map.tilesets.secondary === 'water' && terrain.includes('r'),
+    lamp: !fr && terrain.includes('l'),
+    log: !fr && terrain.includes('L'),
+    crystalRock: !fr && map.tilesets.secondary === 'water' && terrain.includes('r'),
   });
 
   const ground = new Uint16Array(w * h);
@@ -91,8 +127,6 @@ export function compileWorld(map: WorldMap): WorldTiles {
 
   const at = (x: number, y: number): string => (x < 0 || y < 0 || x >= w || y >= h ? 'T' : map.rows[y][x]);
   const ix = (x: number, y: number): number => y * w + x;
-  // FireRed terrain tiles (grass, paths, trees, ledges, water...). Null if data is missing.
-  const fr = installFireRedGround(primary.sheet, metas);
   // FireRed building + signpost metatiles, decoded into the shared primary tile sheet.
   const frb = installFireRedBuildings(primary.sheet, metas);
 
@@ -103,7 +137,7 @@ export function compileWorld(map: WorldMap): WorldTiles {
       const c = at(x, y);
       const i = ix(x, y);
       if (fr) {
-        ground[i] = fr.ground(c, hash(x, y, 2) & 1, (dx, dy) => at(x + dx, y + dy), y);
+        ground[i] = fr.ground(c, hash(x, y, 2) & 3, (dx, dy) => at(x + dx, y + dy), y);
         if (c === '~') perm[i] = MOVE.WATER;
         else if (c === '"') {
           tall[i] = 1;
@@ -140,14 +174,9 @@ export function compileWorld(map: WorldMap): WorldTiles {
       const c = at(x, y);
       const i = ix(x, y);
       if (fr) {
-        if (c === 'F') objects[i] = primary.fence;
-        else if (c === 'L') objects[i] = pieces.log;
-        else if (c === 'l') {
-          objects[i] = pieces.lampPost;
-          overlay[i] = pieces.lampHead;
-          lamps.push({ x: x * TILE + 8, y: y * TILE + 5 });
-        } else {
-          const o = fr.object(c, hash(x, y, 33) & 1);
+        if (c === 'L' && pieces.log) objects[i] = pieces.log;
+        else if (c !== 'L') {
+          const o = fr.object(c, hash(x, y, 33) & 1, (dx, dy) => at(x + dx, y + dy));
           if (o.obj) objects[i] = o.obj;
           if (o.top) overlay[i] = o.top;
         }
@@ -175,13 +204,16 @@ export function compileWorld(map: WorldMap): WorldTiles {
   if (fr) {
     for (let y = 0; y < h; y += 1) {
       for (let x = 0; x < w; x += 1) {
-        const c = at(x, y);
+        if (at(x, y) !== 'T') continue;
         const i = ix(x, y);
-        if (c === 'T') {
-          const up = y > 0 ? ix(x, y - 1) : -1;
-          if (up >= 0 && overlay[up] === 0 && objects[up] === 0) overlay[up] = fr.treeTop(hash(x, y, 71) & 1);
-          // Tree on the top map row (or blocked above): draw its full crown in place.
-          else overlay[i] = fr.treeTop(hash(x, y, 71) & 1);
+        const up = y > 0 ? ix(x, y - 1) : -1;
+        // The crown sits one cell above the trunk, also over the trunk of a tree stacked
+        // directly above (the two trees overlap, like FireRed's stacked trees).
+        if (up >= 0 && overlay[up] === 0 && (objects[up] === 0 || at(x, y - 1) === 'T')) {
+          overlay[up] = fr.treeTop(0);
+        } else if (overlay[i] === 0) {
+          // Tree on the top map row (or blocked above): draw its crown in place.
+          overlay[i] = fr.treeTop(0);
         }
       }
     }
@@ -453,6 +485,8 @@ export function drawTallGrassFringe(ctx: CanvasRenderingContext2D, map: WorldMap
   const x1 = Math.min(world.w - 1, Math.floor((camX + VIEW_W - 1) / TILE));
   const y1 = Math.min(world.h - 1, Math.floor((camY + VIEW_H - 1) / TILE));
   if (world.fr) {
+    // Layout maps draw the FireRed tall grass tiles themselves (no extra fringe).
+    if (world.layout) return;
     // FireRed style: the leafy grass tile overlaps the lower body. Redraw the bottom half of
     // the tall-grass metatile over whatever stands in the cell, with a small wind sway.
     const flat = fireRedTallFlatId();

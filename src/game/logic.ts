@@ -51,6 +51,7 @@ export function calcStats(
   level: number,
   ivs?: StatSpread,
   evs?: StatSpread,
+  partner = false,
 ): { maxHp: number; atk: number; def: number; spAtk: number; spDef: number; spd: number } {
   const b = species.base;
   const iv = ivs ?? ZERO_STATS;
@@ -58,14 +59,16 @@ export function calcStats(
   const part = (base: number, key: keyof StatSpread): number =>
     Math.floor(((base * 2 + iv[key] + Math.floor(ev[key] / 4)) * level) / 100);
   const special = specialBaseOf(species);
+  // Partner Pikachu in Yellow Enhanced gets a 10% partner buff to every stat.
+  const buff = (n: number) => (partner ? Math.round(n * 1.1) : n);
   return {
-    maxHp: part(b.hp, 'hp') + level + 10,
-    atk: part(b.atk, 'atk') + 5,
-    def: part(b.def, 'def') + 5,
+    maxHp: buff(part(b.hp, 'hp') + level + 10),
+    atk: buff(part(b.atk, 'atk') + 5),
+    def: buff(part(b.def, 'def') + 5),
     // Special stats use the Attack IV/EV and the Defense IV/EV, so older saves need no new data.
-    spAtk: part(special.spAtk, 'atk') + 5,
-    spDef: part(special.spDef, 'def') + 5,
-    spd: part(b.spd, 'spd') + 5,
+    spAtk: buff(part(special.spAtk, 'atk') + 5),
+    spDef: buff(part(special.spDef, 'def') + 5),
+    spd: buff(part(b.spd, 'spd') + 5),
   };
 }
 
@@ -77,7 +80,7 @@ export function awardEvs(party: Creature[], foe: SpeciesDef): void {
     if (c.hp <= 0) continue;
     ensureStatSpreads(c);
     c.evs![key] = Math.min(252, c.evs![key] + 2);
-    const stats = calcStats(speciesOf(c), c.level, c.ivs, c.evs);
+    const stats = calcStats(speciesOf(c), c.level, c.ivs, c.evs, Boolean(c.partner));
     const hpGain = Math.max(0, stats.maxHp - c.maxHp);
     c.maxHp = stats.maxHp;
     c.hp = Math.min(c.maxHp, c.hp + hpGain);
@@ -99,12 +102,12 @@ export function movesForLevel(speciesId: string, level: number): MoveInstance[] 
 export function createCreature(
   speciesId: string,
   level: number,
-  opts: { uid?: string; bond?: number } = {},
+  opts: { uid?: string; bond?: number; partner?: boolean } = {},
 ): Creature {
   const species = SPECIES[speciesId];
   const ivs = rollIvs();
   const evs = { ...ZERO_STATS };
-  const stats = calcStats(species, level, ivs, evs);
+  const stats = calcStats(species, level, ivs, evs, Boolean(opts.partner));
   return {
     uid: opts.uid ?? newUid(),
     speciesId,
@@ -116,6 +119,7 @@ export function createCreature(
     ivs,
     evs,
     bond: Math.max(0, Math.min(BOND_MAX, opts.bond ?? BOND_START)),
+    ...(opts.partner ? { partner: true } : {}),
   };
 }
 
@@ -448,7 +452,7 @@ export function awardExp(c: Creature, amount: number): ExpGain {
     c.exp -= expToNext(c.level);
     c.level += 1;
     const species = speciesOf(c);
-    const stats = calcStats(species, c.level, c.ivs, c.evs);
+    const stats = calcStats(species, c.level, c.ivs, c.evs, Boolean(c.partner));
     const hpGain = stats.maxHp - c.maxHp;
     c.maxHp = stats.maxHp;
     c.hp = Math.min(c.maxHp, c.hp + hpGain);
@@ -536,7 +540,7 @@ export function checkEvolution(c: Creature): string | null {
   const oldName = species.name;
   const oldMax = c.maxHp;
   c.speciesId = next.id;
-  const stats = calcStats(next, c.level, c.ivs, c.evs);
+  const stats = calcStats(next, c.level, c.ivs, c.evs, Boolean(c.partner));
   c.maxHp = stats.maxHp;
   c.hp = Math.min(c.maxHp, c.hp + Math.max(0, stats.maxHp - oldMax));
   c.atk = stats.atk;
@@ -593,9 +597,10 @@ function repairRun(parsed: GameRun, slot: number): GameRun | null {
     ensureStatSpreads(c);
     if (c.heldItem && !ITEMS[c.heldItem]?.held) delete c.heldItem;
     if (typeof c.bond !== 'number') c.bond = run.partnerUid && c.uid === run.partnerUid ? 40 : BOND_START;
+    if (run.partnerUid && c.uid === run.partnerUid) c.partner = true;
     // Saves written before the modern move split have no special stats: fill them in from level and IVs.
     if (typeof c.spAtk !== 'number' || typeof c.spDef !== 'number') {
-      const st = calcStats(speciesOf(c), c.level, c.ivs, c.evs);
+      const st = calcStats(speciesOf(c), c.level, c.ivs, c.evs, Boolean(c.partner));
       c.spAtk = st.spAtk;
       c.spDef = st.spDef;
     }

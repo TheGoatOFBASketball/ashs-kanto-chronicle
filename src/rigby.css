@@ -1,0 +1,106 @@
+/* Rigby2D partner Pikachu and Yellow Enhanced UI */
+.rigby-pika { display: inline-block; flex: none; vertical-align: middle; line-height: 0; }
+.rigby-pika-canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+
+/* Battle: the Rigby2D rig stands where the FireRed back sprite stood. */
+.rigby-pika-battle {
+  position: absolute;
+  left: 4.5%;
+  top: 31%;
+  width: 27% !important;
+  height: 41% !important;
+  z-index: 1;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 8px rgba(8, 6, 24, .45)) drop-shadow(0 0 12px rgba(255, 214, 80, .22));
+}
+
+/* New Journey setup: the panel can grow taller than the 3:2 title frame, so let the page show all of it. */
+.title-screen:has(.setup-layer) {
+  aspect-ratio: auto;
+  width: min(100%, 960px);
+  overflow: visible;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.title-screen:has(.setup-layer) .title-canvas { display: none; }
+
+/* New Journey setup: Yellow Enhanced vs FireRed Classic, difficulty and toggles. */
+.enh-setup { display: flex; flex-direction: column; gap: 10px; }
+.enh-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.enh-mode {
+  display: flex; flex-direction: column; gap: 5px; text-align: left; padding: 10px 12px;
+  color: #e6dcff; background: rgba(255, 255, 255, .06); border: 2px solid rgba(255, 232, 168, .22);
+  border-radius: 12px; transition: border-color .12s ease, background .12s ease, transform .1s ease;
+}
+.enh-mode:hover { transform: translateY(-1px); border-color: rgba(255, 232, 168, .5); }
+.enh-mode b { font-family: var(--pixel-font); font-weight: 400; font-size: 12px; line-height: 1.5; color: #fff2cc; }
+.enh-mode span { font-size: 13px; line-height: 1.35; color: #c7bce6; }
+.enh-mode.is-chosen {
+  border-color: #ffd166; background: linear-gradient(180deg, rgba(255, 209, 102, .22), rgba(255, 209, 102, .07));
+  box-shadow: 0 0 0 2px rgba(255, 209, 102, .18), 0 8px 22px rgba(255, 180, 60, .12);
+}
+.enh-mode.is-chosen b { color: #ffe08a; }
+.enh-choices { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.enh-choice { flex: 1 1 320px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.enh-label { font-family: var(--pixel-font); font-size: 9px; letter-spacing: .04em; color: #ffd166; }
+.enh-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.enh-pill {
+  flex: 1 1 0; min-width: 94px; display: flex; flex-direction: column; gap: 2px; text-align: left;
+  padding: 6px 9px; color: #e6dcff; background: rgba(255, 255, 255, .06);
+  border: 2px solid rgba(255, 232, 168, .18); border-radius: 10px;
+}
+.enh-pill b { font-family: var(--body-font); font-weight: 700; font-size: 13px; color: #fff2cc; }
+.enh-pill small { font-size: 11px; line-height: 1.25; color: #b9addf; }
+.enh-pill:hover { border-color: rgba(255, 232, 168, .5); }
+.enh-pill.is-chosen { border-color: #ffd166; background: rgba(255, 209, 102, .2); }
+.enh-pills.compact { flex: none; }
+.enh-pills.compact .enh-pill { flex: 0 0 auto; min-width: 0; padding: 6px 10px; text-align: center; }
+.enh-toggles { flex: 1 1 240px; display: flex; gap: 6px; flex-wrap: wrap; align-items: stretch; }
+.enh-toggle {
+  flex: 1 1 112px; display: flex; flex-direction: column; gap: 2px; text-align: left;
+  padding: 6px 9px; color: #cfc5ee; background: rgba(255, 255, 255, .05);
+  border: 2px solid rgba(255, 232, 168, .16); border-radius: 10px;
+}
+.enh-toggle b { font-size: 13px; color: #fff2cc; }
+.enh-toggle span { font-size: 11px; line-height: 1.28; color: #b3a8dc; }
+.enh-toggle:hover { border-color: rgba(255, 232, 168, .5); }
+.enh-toggle.is-chosen { border-color: #79e0c0; background: rgba(70, 180, 150, .2); }
+
+/* Overworld day/night tint and chip. */
+.daynight-overlay { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
+.daynight-overlay.is-night { background: linear-gradient(180deg, rgba(14, 22, 80, .5), rgba(8, 10, 42, .56)); }
+.daynight-overlay.is-dusk { background: linear-gradient(180deg, rgba(120, 50, 80, .24), rgba(40, 20, 70, .34)); }
+.daynight-overlay.is-dawn { background: linear-gradient(180deg, rgba(255, 180, 110, .18), rgba(90, 60, 120, .16)); }
+.tod-chip {
+  position: absolute; top: 3%; right: 3%; z-index: 23; pointer-events: none;
+  padding: .45cqw .8cqw; border-radius: 999px; font-family: var(--pixel-font);
+  font-size: clamp(7px, 1.05cqw, 12px); line-height: 1; letter-spacing: .03em;
+  color: #fff4d6; background: rgba(20, 16, 48, .82); border: .2cqw solid rgba(255, 232, 168, .45);
+  box-shadow: 0 .25cqw 0 rgba(8, 8, 24, .4);
+}
+.tod-chip.is-night { color: #dfe6ff; border-color: rgba(160, 180, 255, .5); }
+.tod-chip.is-dusk { color: #ffd6be; border-color: rgba(255, 170, 120, .5); }
+.tod-chip.is-dawn { color: #fff0c8; border-color: rgba(255, 220, 160, .5); }
+
+/* Trainer Menu: partner field-move card and difficulty row. */
+.rigby-field-card { text-align: left; }
+.rigby-field-stage {
+  display: flex; justify-content: center; align-items: center; margin: .3cqw 0 .5cqw; padding: .25cqw;
+  background: radial-gradient(circle at 50% 62%, rgba(255, 209, 102, .26), rgba(255, 255, 255, .04) 68%);
+  border: .2cqw solid rgba(255, 236, 190, .16); border-radius: .8cqw;
+}
+.rigby-field-stage .rigby-pika { width: clamp(64px, 8.6cqw, 104px) !important; height: clamp(64px, 8.6cqw, 104px) !important; }
+.partner-fly-row { display: flex; flex-wrap: wrap; gap: .35cqw; margin-top: .5cqw; }
+.partner-fly-row .mini-btn { flex: 1 1 auto; }
+.trainer-card-partner .rigby-pika { width: clamp(38px, 4.8cqw, 58px) !important; height: clamp(38px, 4.8cqw, 58px) !important; }
+.enh-difficulty-row { align-items: flex-start; }
+.enh-difficulty-row .option-text { flex: 1 1 200px; }
+.enh-difficulty-row .enh-pills { align-self: center; }
+.option-switch:disabled { opacity: .8; cursor: default; }
+
+@media (max-width: 720px) {
+  .enh-modes { grid-template-columns: 1fr; }
+  .rigby-pika-battle { left: 2%; width: 32% !important; top: 33%; height: 37% !important; }
+  .tod-chip { padding: 5px 8px; font-size: 8px; }
+}

@@ -1,7 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { COSMETIC_BY_ID, EPISODES, GYMS, ITEMS, ITEM_ORDER, LAB_STARTERS, SPECIES, elementColor } from '../game/data';
+import { COSMETIC_BY_ID, EPISODES, GYMS, ITEMS, ITEM_ORDER, LAB_STARTERS, MOVES, SPECIES, elementColor } from '../game/data';
 import { AudioEngine } from '../game/audio';
 import { MAPS, START_POSITION } from '../game/maps';
+import { nearestWalkable } from '../game/fireRedLayout';
 import {
   BOND_HEAL_GAIN,
   applyMedicine,
@@ -27,15 +28,26 @@ import {
   behaviorAt,
   movementAt,
 } from '../game/world';
-import { BEHAVIOR, MOVE } from '../game/tilemeta';
+import { BEHAVIOR, LEDGE_HOP, MOVE } from '../game/tilemeta';
 import { badgeFlag, buildScript, objectiveFor, runScript, type ScriptContext, type ScriptHost } from '../game/scripts';
 import { buildGymRematch, buildTrainerSetup, buildWildSetup } from '../game/trainers';
 import { doorEntityAt, signEntityAt, triggerEntityAt, warpEntityAt } from '../game/entities';
-import { DEFAULT_OPTIONS, type BattleOutcome, type BattleSetup, type BuildingDef, type Creature, type Dir, type EpisodeDef, type GameOptions, type GameRun, type HeldItemId, type ItemId, type NpcDef, type PickupDef, type TriggerDef, type WorldMap } from '../game/types';
+import { DEFAULT_OPTIONS, effectiveOptions, type BattleOutcome, type BattleSetup, type BuildingDef, type Creature, type Dir, type EpisodeDef, type GameOptions, type GameRun, type HeldItemId, type ItemId, type NpcDef, type PickupDef, type TriggerDef, type WorldMap } from '../game/types';
 import { BattleView } from './BattleView';
 import { PauseMenu } from './PauseMenu';
 import { PixelSprite } from './PixelSprite';
 import { ShopPanel } from './ShopPanel';
+
+type TimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
+
+/** Local clock time of day used by the Yellow Enhanced overworld tint. */
+function timeOfDayNow(): TimeOfDay {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 8) return 'dawn';
+  if (h >= 8 && h < 17) return 'day';
+  if (h >= 17 && h < 20) return 'dusk';
+  return 'night';
+}
 
 interface Props {
   initialRun: GameRun;
@@ -198,6 +210,16 @@ export function Adventure(props: Props) {
       run.x = START_POSITION.x;
       run.y = START_POSITION.y;
       run.dir = START_POSITION.dir;
+    }
+    // Old saves keep the coordinates of the older, smaller maps. When the saved cell is no
+    // longer open ground on the FireRed layout (a wall, water or a building), step the player
+    // to the nearest open cell so the save cannot get stuck.
+    if (map.frLayout && movementAt(map, run.x, run.y) !== MOVE.WALK) {
+      const p = nearestWalkable(map.frLayout, run.x, run.y);
+      if (p) {
+        run.x = p.x;
+        run.y = p.y;
+      }
     }
     runRef.current = run;
     mapRef.current = map;
@@ -512,12 +534,71 @@ export function Adventure(props: Props) {
     force();
   }
 
-  /** Options tab: modern battle rules are saved with the journey. */
-  function setOption(key: keyof GameOptions, value: boolean) {
+  /** Options tab: modern battle rules and Yellow Enhanced settings are saved with the journey. */
+  function setOption<K extends keyof GameOptions>(key: K, value: GameOptions[K]) {
     const run = getRun();
     run.options = { ...DEFAULT_OPTIONS, ...(run.options ?? {}), [key]: value };
     saveNow();
     force();
+  }
+
+  /** Move Deleter: forget one move, as long as the Pokémon keeps at least one. */
+  function forgetMove(uid: string, index: number): string {
+    const run = getRun();
+    const target = run.party.find((c) => c.uid === uid);
+    if (!target) return 'That Pokémon is not in your party.';
+    if (target.moves.length <= 1) return `${speciesOf(target).name} must keep at least one move.`;
+    if (index < 0 || index >= target.moves.length) return 'That move could not be found.';
+    const [removed] = target.moves.splice(index, 1);
+    saveNow();
+    force();
+    return `${speciesOf(target).name} forgot ${MOVES[removed.id]?.name ?? 'the move'}.`;
+  }
+
+  /** Partner field move: Fly to the last Pokémon Center or back to Pallet Town (no HM needed). */
+  function partnerFly(target: 'rest' | 'pallet') {
+    const run = getRun();
+    const current = getMap();
+    let mapId = START_POSITION.mapId;
+    let tx = START_POSITION.x;
+    let ty = START_POSITION.y;
+    if (target === 'rest' && run.restMap && MAPS[run.restMap]) {
+      mapId = run.restMap;
+      tx = run.restX ?? START_POSITION.x;
+      ty = run.restY ?? START_POSITION.y;
+    }
+    let dest = MAPS[mapId];
+    if (!dest) {
+      mapId = START_POSITION.mapId;
+      dest = MAPS[mapId];
+      tx = START_POSITION.x;
+      ty = START_POSITION.y;
+    }
+    // Settle on a walkable tile near the target if a saved coordinate is blocked.
+    if (movementAt(dest, tx, ty) !== MOVE.WALK) {
+      let found = false;
+      for (let r = 1; r <= 6 && !found; r += 1) {
+        for (let dy = -r; dy <= r && !found; dy += 1) {
+          for (let dx = -r; dx <= r && !found; dx += 1) {
+            if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+            if (movementAt(dest, tx + dx, ty + dy) === MOVE.WALK) {
+              tx += dx;
+              ty += dy;
+              found = true;
+            }
+          }
+        }
+      }
+    }
+    setMenuOpen(false);
+    if (modeRef.current === 'menu') applyMode('walk');
+    if (mapId === run.mapId && Math.abs(tx - run.x) <= 1 && Math.abs(ty - run.y) <= 1) {
+      showToast('FLY', `Pikachu is already in ${dest.name}!`, 'event');
+      return;
+    }
+    audio.confirm();
+    void travel(mapId, tx, ty, 'down');
+    showToast('FLY', `Pikachu soared to ${dest.name}!`, 'event');
   }
 
   function withdrawFromBox(uid: string): string {
@@ -1056,7 +1137,7 @@ export function Adventure(props: Props) {
   function startWildBattle(map: WorldMap, chosen: { species: string; min: number; max: number }) {
     if (!map.encounters || !map.encounters.length) return;
     const level = chosen.min + Math.floor(Math.random() * (chosen.max - chosen.min + 1));
-    const setup = buildWildSetup(map, chosen.species, level);
+    const setup = buildWildSetup(map, chosen.species, level, getRun());
     if (!setup) return;
     const p = getPlayer();
     // Save the overworld state before the battle engine takes over.
@@ -1153,6 +1234,15 @@ export function Adventure(props: Props) {
     run.caught = outcome.caught;
     run.turns += outcome.turns;
     run.wins += outcome.result === 'win' ? 1 : 0;
+    // Yellow Enhanced Nuzlocke: fainted party members are released after a battle you did not lose.
+    if (outcome.result !== 'lose' && run.options?.yellowEnhanced && run.options?.nuzlocke) {
+      const fallen = run.party.filter((c) => c.hp <= 0);
+      if (fallen.length > 0 && run.party.some((c) => c.hp > 0)) {
+        run.party = run.party.filter((c) => c.hp > 0);
+        const names = fallen.map((c) => speciesOf(c).name).join(', ');
+        window.setTimeout(() => showToast('NUZLOCKE', `${names} fainted and left the party.`, 'event'), 420);
+      }
+    }
     encounterCooldownRef.current = 4;
     clearDirs();
     audio.playMusic(map.music);
@@ -1266,11 +1356,12 @@ export function Adventure(props: Props) {
     const [dx, dy] = DIRS[dir];
     const nx = p.x + dx;
     const ny = p.y + dy;
-    // One-way ledge: pressing down on the high side hops over the ledge tile and lands
-    // two cells below it, when the landing tile is walkable and free.
-    if (dir === 'down' && movementAt(map, nx, ny) === MOVE.LEDGE_DOWN) {
-      const landX = nx;
-      const landY = ny + 1;
+    // One-way ledge: pressing into a ledge hops over the ledge tile and lands two cells
+    // beyond it (down, up, left or right), when the landing tile is walkable and free.
+    const hop = LEDGE_HOP[movementAt(map, nx, ny)];
+    if (hop && hop[0] === dx && hop[1] === dy) {
+      const landX = nx + dx;
+      const landY = ny + dy;
       if (!blockedAt(landX, landY)) {
         audio.jump();
         p.fromX = p.x;
@@ -1338,7 +1429,8 @@ export function Adventure(props: Props) {
       });
     }
     // Pikachu follows one tile behind Ash; he hops ledges and walks through tall grass too.
-    const pika = pikaRef.current;
+    // Yellow Enhanced can hide the follower in Options.
+    const pika = run.options?.follower === false ? null : pikaRef.current;
     if (pika) {
       const kMoving = pika.moving;
       const kFrame = kMoving ? pika.frame : 0;
@@ -1573,6 +1665,9 @@ export function Adventure(props: Props) {
   const run = getRun();
   const map = getMap();
   const objective = objectiveFor(run);
+  const battleOptions = effectiveOptions(run.options);
+  const enhancedView = run.options?.yellowEnhanced === true && run.options.dayNight !== false;
+  const tod = timeOfDayNow();
 
   return (
     <div className="adventure">
@@ -1581,6 +1676,12 @@ export function Adventure(props: Props) {
             The area name pops up briefly on entry (map-toast); party, coins, objective
             and save live in the Trainer Menu (X). */}
         <canvas ref={worldCanvasRef} width={960} height={640} className="world-canvas" aria-label={`${map.name} game world`} />
+        {enhancedView && !battle && tod !== 'day' && <div className={`daynight-overlay is-${tod}`} aria-hidden="true" />}
+        {enhancedView && !battle && (
+          <div className={`tod-chip is-${tod}`} aria-label={`Time of day: ${tod}`}>
+            {tod === 'night' ? '☾' : tod === 'day' ? '☀' : '◐'} {tod.toUpperCase()}
+          </div>
+        )}
 
         {/* The battle screen fades to black on exit; this fades the overworld back in. */}
         {returnFade > 0 && <div key={`return-fade-${returnFade}`} className="battle-return-fade" aria-hidden="true" />}
@@ -1609,7 +1710,8 @@ export function Adventure(props: Props) {
             seen={run.seen}
             caught={run.caught}
             badgeCount={run.badges.length}
-            options={run.options ?? DEFAULT_OPTIONS}
+            options={battleOptions}
+            partnerUid={run.partnerUid}
             audio={audio}
             onFinish={handleBattleFinish}
           />
@@ -1635,7 +1737,9 @@ export function Adventure(props: Props) {
             onWithdraw={withdrawFromBox}
             onSwapBox={swapBoxPokemon}
             onRememberMove={rememberMove}
+            onForgetMove={forgetMove}
             onTakeItem={takeHeldItem}
+            onPartnerFly={partnerFly}
             onToggleOption={setOption}
           />
         )}

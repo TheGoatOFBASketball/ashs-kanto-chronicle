@@ -3,6 +3,8 @@ import { drawTitleScene } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
 import { saveRecency, type SaveSlotInfo } from '../game/logic';
 import { PixelSprite } from './PixelSprite';
+import { RigbyPikachu } from '../rigby/RigbyPikachu';
+import type { DifficultyId, NewGameConfig } from '../game/types';
 import { OpeningScene } from './OpeningScene';
 
 interface Props {
@@ -10,7 +12,7 @@ interface Props {
   slots: SaveSlotInfo[];
   latestSlot: number | null;
   onContinue: (slot: number) => void;
-  onNewGame: (playerName: string, slot: number) => void;
+  onNewGame: (playerName: string, slot: number, config: NewGameConfig) => void;
 }
 
 type Stage = 'title' | 'menu' | 'opening' | 'setup';
@@ -28,6 +30,12 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
   const [overwriteArmed, setOverwriteArmed] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
+  // New Journey setup: Yellow Enhanced is the default concept mode; Classic keeps the FireRed rules.
+  const [mode, setMode] = useState<'yellow' | 'classic'>('yellow');
+  const [difficulty, setDifficulty] = useState<DifficultyId>('balanced');
+  const [nuzlocke, setNuzlocke] = useState(false);
+  const [follower, setFollower] = useState(true);
+  const [dayNight, setDayNight] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -170,7 +178,13 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
       return;
     }
     audio.confirm();
-    onNewGame(name.trim().slice(0, 12) || 'Ash', slot);
+    onNewGame(name.trim().slice(0, 12) || 'Ash', slot, {
+      mode,
+      difficulty: mode === 'yellow' ? difficulty : 'balanced',
+      nuzlocke: mode === 'yellow' ? nuzlocke : false,
+      follower: mode === 'yellow' ? follower : true,
+      dayNight: mode === 'yellow' ? dayNight : false,
+    });
   };
 
   return (
@@ -229,9 +243,69 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
               </label>
             </div>
             <p className="setup-sub">
-              Every slot starts the same way: you wake up late with a stubborn Pikachu at Lv. 7 and Bond {40}. Gary takes the lab partner
-              that counters your bonus pick from Oak's Lab.
+              You wake up late with a stubborn partner Pikachu at Lv. 7 and Bond 40. Gary takes the lab partner that counters your bonus
+              pick from Oak's Lab. Pick Yellow Enhanced for the new partner, battle rules and Kanto features, or Classic for FireRed rules.
             </p>
+
+            <div className="enh-setup" role="group" aria-label="Journey mode">
+              <div className="enh-modes">
+                <button
+                  type="button"
+                  className={`enh-mode ${mode === 'yellow' ? 'is-chosen' : ''}`}
+                  aria-pressed={mode === 'yellow'}
+                  onClick={() => { audio.ui(); setMode('yellow'); }}
+                >
+                  <b>⚡ YELLOW ENHANCED</b>
+                  <span>Partner Pikachu with Rigby2D animation, Light Ball, Volt Tackle, Iron Tail, Surf and Fly. Modern battle rules, difficulty, Jessie &amp; James, day/night, and Fly from the Partner tab.</span>
+                </button>
+                <button
+                  type="button"
+                  className={`enh-mode ${mode === 'classic' ? 'is-chosen' : ''}`}
+                  aria-pressed={mode === 'classic'}
+                  onClick={() => { audio.ui(); setMode('classic'); }}
+                >
+                  <b>FIRERED CLASSIC</b>
+                  <span>The original Ash's Kanto Chronicle rules. Battle options stay off by default and can be switched on in the Trainer Menu.</span>
+                </button>
+              </div>
+              {mode === 'yellow' && (
+                <div className="enh-choices">
+                  <div className="enh-choice">
+                    <span className="enh-label">DIFFICULTY</span>
+                    <div className="enh-pills" role="group" aria-label="Difficulty">
+                      {([
+                        ['casual', 'Casual', 'Foes -2 Lv · you deal +12% damage'],
+                        ['balanced', 'Balanced', 'Standard Kanto challenge'],
+                        ['challenge', 'Challenge', 'Foes +2 Lv · they deal +12% damage'],
+                      ] as Array<[DifficultyId, string, string]>).map(([id, label, desc]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`enh-pill ${difficulty === id ? 'is-chosen' : ''}`}
+                          aria-pressed={difficulty === id}
+                          title={desc}
+                          onClick={() => { audio.ui(); setDifficulty(id); }}
+                        >
+                          <b>{label}</b>
+                          <small>{desc}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="enh-toggles">
+                    <button type="button" className={`enh-toggle ${nuzlocke ? 'is-chosen' : ''}`} aria-pressed={nuzlocke} onClick={() => { audio.ui(); setNuzlocke((v) => !v); }}>
+                      <b>Nuzlocke</b><span>Fainted Pokémon are released after a won battle.</span>
+                    </button>
+                    <button type="button" className={`enh-toggle ${follower ? 'is-chosen' : ''}`} aria-pressed={follower} onClick={() => { audio.ui(); setFollower((v) => !v); }}>
+                      <b>Pikachu follower</b><span>Partner walks behind you in the overworld.</span>
+                    </button>
+                    <button type="button" className={`enh-toggle ${dayNight ? 'is-chosen' : ''}`} aria-pressed={dayNight} onClick={() => { audio.ui(); setDayNight((v) => !v); }}>
+                      <b>Day/night cycle</b><span>Overworld light changes with the local clock.</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="slot-grid" role="group" aria-label="Save slots">
               {slots.map((s) => {
@@ -281,10 +355,14 @@ export function TitleScreen({ audio, slots, latestSlot, onContinue, onNewGame }:
                 ◀ Back
               </button>
               <div className="setup-preview">
-                <PixelSprite speciesId="pikachu" size={54} />
+                {mode === 'yellow' ? <RigbyPikachu size={64} /> : <PixelSprite speciesId="pikachu" size={54} />}
                 <div>
-                  <b>Partner: Pikachu</b>
-                  <span>Lv. 7 · Electric · Bond 40 · 5 Poké Balls · 3 Potions · 750 coins</span>
+                  <b>Partner: Pikachu · {mode === 'yellow' ? 'Yellow Enhanced' : 'FireRed Classic'}</b>
+                  <span>
+                    {mode === 'yellow'
+                      ? `Lv. 7 · Light Ball · Volt Tackle · ${difficulty}${nuzlocke ? ' · Nuzlocke' : ''} · 5 Poké Balls · 3 Potions · 750 coins`
+                      : 'Lv. 7 · Electric · Bond 40 · 5 Poké Balls · 3 Potions · 750 coins'}
+                  </span>
                 </div>
               </div>
               <button

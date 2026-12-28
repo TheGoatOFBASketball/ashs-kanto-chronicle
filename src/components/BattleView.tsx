@@ -43,6 +43,7 @@ import { drawBattleBackground } from '../game/scenes';
 import type { AudioEngine } from '../game/audio';
 import type { Bag, BallKind, BattleOutcome, BattleSetup, Creature, GameOptions, ItemId, MoveDef, Stages, StatusCondition, TacticId } from '../game/types';
 import { PixelSprite } from './PixelSprite';
+import { RigbyPikachu } from '../rigby/RigbyPikachu';
 
 interface Props {
   setup: BattleSetup;
@@ -54,8 +55,10 @@ interface Props {
   caught: string[];
   /** Number of badges earned so far; gates the Field Tactics. */
   badgeCount: number;
-  /** Rules chosen in Options (Exp. Share, move split, Fairy matchups). */
+  /** Rules chosen in Options (Exp. Share, move split, Fairy matchups), already resolved for Yellow Enhanced. */
   options: GameOptions;
+  /** UID of the partner Pikachu that plays its Rigby2D rig in battle. */
+  partnerUid?: string;
   audio: AudioEngine;
   onFinish: (outcome: BattleOutcome) => void;
 }
@@ -128,6 +131,8 @@ interface BState {
   flinched: { player: boolean; foe: boolean };
   /** Never Give Up! tactic: the next knockout hit on the player's active Pokémon leaves it at 1 HP. */
   tacticGuard: boolean;
+  /** Focus Energy crit stages per side (each stage adds +50% critical-hit chance). */
+  focus: { player: number; foe: number };
 }
 
 interface Focus {
@@ -247,7 +252,9 @@ function calcDamage(
   const eff = effectiveMultiplier(move.type, defender, hornActive, fairyMatchups);
   if (eff <= 0) return { damage: 0, eff: 0 };
   // With the modern move split on, special moves use Sp. Atk and Sp. Def. Otherwise every move is physical.
-  const attackStat = special ? attacker.spAtk ?? attacker.atk : attacker.atk;
+  let attackStat = special ? attacker.spAtk ?? attacker.atk : attacker.atk;
+  // Light Ball doubles both attacking stats for Pikachu.
+  if (attacker.heldItem === 'lightball' && speciesOf(attacker).id === 'pikachu') attackStat *= 2;
   const defenceStat = special ? defender.spDef ?? defender.def : defender.def;
   // A burn halves the Attack stat of physical moves.
   const burned = attacker.status === 'burn' && !special ? 0.5 : 1;
@@ -354,7 +361,14 @@ function initialState(props: Props): BState {
     acted: { player: false, foe: false },
     flinched: { player: false, foe: false },
     tacticGuard: false,
+    focus: { player: 0, foe: 0 },
   };
+}
+
+/** Rigby2D animation for a move: signature moves get their own animation, other moves use the lunge. */
+function rigAnimFor(moveId: string, damaging: boolean): string {
+  if (['quick_attack', 'iron_tail', 'volt_tackle', 'surf', 'fly'].includes(moveId)) return moveId;
+  return damaging ? 'attack' : 'bond';
 }
 
 export function BattleView(props: Props) {
@@ -372,6 +386,14 @@ export function BattleView(props: Props) {
   const [leaving, setLeaving] = useState(false);
   const [focus, setFocus] = useState<Focus>({ menu: 0, moves: 0, bag: 0, party: 0, tactic: 0, target: 0, learn: 0 });
   const focusRef = useRef<Focus>(focus);
+  // Rigby2D partner rig: animation cue and ready flag (the canvas falls back to the FireRed back sprite until loaded).
+  const [rigAnim, setRigAnim] = useState('idle');
+  const [rigCue, setRigCue] = useState(0);
+  const rigReadyRef = useRef(false);
+  const playRig = (name: string) => {
+    setRigAnim(name === 'idle' ? 'idle' : name);
+    setRigCue((n) => n + 1);
+  };
 
   const syncFocus = (next?: Partial<Focus>) => {
     if (next) focusRef.current = { ...focusRef.current, ...next };
@@ -613,6 +635,16 @@ export function BattleView(props: Props) {
       return;
     }
 
+    // Yellow Enhanced partner perk: at Bond 60+ a partner can shake off a status condition at the start of its turn.
+    if (side === 'player' && props.options.yellowEnhanced && attacker.partner && attacker.status && bondOf(attacker) >= 60 && Math.random() < 0.3) {
+      const had = attacker.status;
+      clearStatus(attacker);
+      audio.statUp();
+      force();
+      await say(`${attLabel} shook off its ${STATUS_NAME[had].toLowerCase()}! Its bond with you burned bright!`, 900);
+      playRig('bond');
+    }
+
     // Status conditions can stop a move before it starts. A move that never happens costs no PP.
     if (attacker.status === 'sleep') {
       const left = (st.sleepTurns[attacker.uid] ?? 1) - 1;
@@ -677,8 +709,12 @@ export function BattleView(props: Props) {
     }
 
     await say(`${attLabel} used ${move.name}!`, 420);
-    if (side === 'player') st.fx.playerLungeAt = now();
-    else st.fx.enemyLungeAt = now();
+    if (side === 'player') {
+      st.fx.playerLungeAt = now();
+      if (attacker.uid === props.partnerUid && attacker.speciesId === 'pikachu') playRig(rigAnimFor(move.id, move.power > 0));
+    } else {
+      st.fx.enemyLungeAt = now();
+    }
     force();
     await pause(130);
 
@@ -753,6 +789,18 @@ export function BattleView(props: Props) {
         await inflictConfusion(defender, side === 'player' ? 'foe' : 'player', true);
         return;
       }
+      if (effect.kind === 'focus') {
+        // Focus Energy: a real crit-stage boost (each stage adds +50% critical-hit chance), not an Attack boost.
+        if (st.focus[side] >= 3) {
+          await say(`${attLabel} is already pumped up!`, 700);
+          return;
+        }
+        st.focus[side] += 1;
+        audio.statUp();
+        force();
+        await say(`${attLabel} is getting pumped! Its critical-hit ratio rose!`, 850);
+        return;
+      }
       const targetStages = effect.target === 'self' ? atkStages : defStages;
       if (!isStageKind(effect.kind)) return;
       const statName = STAT_LABEL[effect.kind];
@@ -774,9 +822,16 @@ export function BattleView(props: Props) {
     // Damaging moves. Multi-hit moves (Twineedle, Pin Missile) land 2 to 5 separate hits.
     const hitCount = move.hits ? move.hits[0] + Math.floor(Math.random() * (move.hits[1] - move.hits[0] + 1)) : 1;
     const boost = typeBoost(attacker, move.type);
-    const baseCrit = 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0);
+    // Focus Energy stages add +50% critical-hit chance per stage (stage 1 = 1/2, stage 2 = 100%).
+    const baseCrit = Math.min(1, 1 / 16 + (side === 'player' ? bondCritBonus(bondOf(attacker)) : 0) + (st.focus[side] ?? 0) * 0.5);
     // Overcharge tactic: Electric moves land critical hits 25% of the time.
     const critChance = overcharged ? Math.max(0.25, baseCrit) : baseCrit;
+    // Yellow Enhanced difficulty: Casual boosts damage the player deals, Challenge boosts damage foes deal.
+    const diffBoost = !props.options.yellowEnhanced || props.options.difficulty === 'balanced'
+      ? 1
+      : side === 'player'
+        ? (props.options.difficulty === 'casual' ? 1.12 : 0.92)
+        : (props.options.difficulty === 'challenge' ? 1.12 : 0.92);
     // Counter Shield: foe damage drops by 40% for 3 turns and some bounces back.
     const shieldActive = side === 'foe' && st.counterTurnsLeft > 0;
     let totalDamage = 0;
@@ -800,7 +855,7 @@ export function BattleView(props: Props) {
         hornActive,
         props.options.fairyMatchups,
         props.options.physicalSpecialSplit && move.category === 'special',
-        boost,
+        boost * diffBoost,
       );
       lastEff = eff;
       if (eff <= 0) {
@@ -818,7 +873,7 @@ export function BattleView(props: Props) {
       // Bond perk: at bond 80+ a partner can hang on at 1 HP, once per battle.
       // The Never Give Up! tactic does the same for any partner, once per battle.
       if (side === 'foe' && defender.hp - finalDamage <= 0 && !hungOn && !guarded) {
-        if (!st.hangOnUsed && bondCanHangOn(bondOf(defender))) {
+        if (!st.hangOnUsed && (bondCanHangOn(bondOf(defender)) || (props.options.yellowEnhanced && defender.partner && bondOf(defender) >= 60))) {
           hungOn = true;
           st.hangOnUsed = true;
         } else if (st.tacticGuard) {
@@ -832,7 +887,10 @@ export function BattleView(props: Props) {
       hitsDone += 1;
       anyCrit = anyCrit || crit;
       if (side === 'player') st.fx.enemyHitAt = now();
-      else st.fx.playerHitAt = now();
+      else {
+        st.fx.playerHitAt = now();
+        if (h === 0 && defender.uid === props.partnerUid && defender.speciesId === 'pikachu') playRig('hurt');
+      }
       force();
       audio.hit(hungOn || guarded || eff > 1 || crit);
       await pause(hitCount > 1 ? 190 : 260);
@@ -851,6 +909,7 @@ export function BattleView(props: Props) {
     else if (!anyCrit && hitsDone === 1) await pause(140);
 
     if (hungOn) {
+      if (defender.uid === props.partnerUid) playRig('bond');
       await say(`${defLabel} hung on with 1 HP! Its bond with you kept it standing!`, 1150);
     } else if (guarded) {
       await say(`${defLabel} held on with 1 HP! It never gives up!`, 1050);
@@ -1066,6 +1125,8 @@ export function BattleView(props: Props) {
     // Fainted Pokémon wait; a big EXP gain can cross two levels at once (Caterpie -> Metapod -> Butterfree).
     for (const c of st.party) {
       if (c.hp <= 0) continue;
+      // Partner Pikachu refuses to evolve in Yellow Enhanced, just like Ash's Pikachu.
+      if (c.partner && props.options.yellowEnhanced) continue;
       for (let stage = 0; stage < 3; stage += 1) {
         const cs = speciesOf(c);
         if (!cs.evolvesTo || !cs.evolveLevel || c.level < cs.evolveLevel) break;
@@ -1983,9 +2044,12 @@ export function BattleView(props: Props) {
           ctx.stroke();
           ctx.restore();
         }
-        // FireRed back sprite for the player's Pokémon.
-        if (!drawMon(ctx, me.speciesId, 'back', ax, ay, 2 * grow, { flash, shadow: true })) {
-          drawCreature(ctx, me.speciesId, ax, ay, scale * grow, { flash, flip: true, shadow: true });
+        // FireRed back sprite for the player's Pokémon. The partner Pikachu uses the Rigby2D rig overlay once loaded.
+        const rigHere = rigReadyRef.current && me.uid === props.partnerUid && me.speciesId === 'pikachu';
+        if (!rigHere) {
+          if (!drawMon(ctx, me.speciesId, 'back', ax, ay, 2 * grow, { flash, shadow: true })) {
+            drawCreature(ctx, me.speciesId, ax, ay, scale * grow, { flash, flip: true, shadow: true });
+          }
         }
       }
 
@@ -2124,10 +2188,20 @@ export function BattleView(props: Props) {
   const options = props.options;
   const splitOn = options.physicalSpecialSplit;
   const showStatus = Boolean(tacticUsedLabel || st.counterTurnsLeft > 0 || st.switchMomentum || hangReady || me.hp <= 0 || me.heldItem || allyAbilityId || st.charging.player);
+  const rigActive = Boolean(props.partnerUid && me.uid === props.partnerUid && me.speciesId === 'pikachu');
 
   return (
     <div className="battle-view" aria-label="Battle screen">
       <canvas ref={canvasRef} width={960} height={640} className="battle-canvas" aria-hidden="true" />
+      {rigActive && me.hp > 0 && (
+        <RigbyPikachu
+          animation={rigAnim}
+          cue={rigCue}
+          wrapClassName="rigby-pika-battle"
+          size={230}
+          onReady={() => { rigReadyRef.current = true; }}
+        />
+      )}
       <div className="battle-ui">
         {/* Enemy status plate: name, level and HP bar, like FireRed. */}
         <div className="battle-plate enemy-plate">
